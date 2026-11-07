@@ -1,0 +1,1233 @@
+(function () {
+'use strict';
+const E = window.RunEngine;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TODAY = E.isoDate(new Date());
+const DOW_LONG = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const fmtDate = (iso, opt) => E.parseDate(iso).toLocaleDateString('de-DE', opt || { weekday: 'short', day: '2-digit', month: '2-digit' });
+const fmtNum = (x, d = 0) => x == null || !isFinite(x) ? '–' : Number(x).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+// ------------------------------------------------------------ state
+const DEFAULT_PROFILE = { name: '', age: null, heightCm: null, weightKg: null, maxHR: null, restHR: null, lthr: null, lt1Pace: null, lt2Pace: null, weeklyKm: null, daysPerWeek: 5, longRunDay: 6, efforts: [], history: [] };
+const S = {
+  tab: 'heute', profile: Object.assign({}, DEFAULT_PROFILE), activities: [], plan: null, checkins: [], chat: [],
+  derived: null, syncing: false, coachBusy: false, planUndo: null, aiBusy: false
+};
+const CAP = { db: null, uid: null, sample: null, tools: false, downloads: null, ready: false };
+
+function derive() {
+  S.derived = E.computeState(S.activities, S.profile, TODAY);
+}
+
+// ------------------------------------------------------------ persistence
+const LS_KEY = 'laufwerk:v1';
+function lsGet() { try { return JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) { return null; } }
+function lsSet(v) { try { localStorage.setItem(LS_KEY, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
+
+const ACT_FIELDS = ['date', 'sport', 'distance', 'duration', 'hr', 'maxHr', 'race', 'name', 'source', 'start'];
+const packAct = a => ACT_FIELDS.map(k => k === 'distance' || k === 'duration' ? Math.round(a[k] || 0) : a[k] == null ? null : a[k]);
+const unpackAct = r => { const a = {}; ACT_FIELDS.forEach((k, i) => { a[k] = r[i]; }); return a; };
+
+const writeQueue = {};
+function queueWrite(key, fn) {
+  // one write at a time per document; coalesce bursts
+  const q = writeQueue[key] || (writeQueue[key] = { running: null, pending: null });
+  q.pending = fn;
+  if (!q.running) runQueue(key);
+}
+async function runQueue(key) {
+  const q = writeQueue[key];
+  while (q.pending) {
+    const fn = q.pending; q.pending = null;
+    q.running = fn().catch(e => { console.warn('save failed', key, e); setSync('Speichern fehlgeschlagen'); });
+    await q.running; q.running = null;
+  }
+  setSync(CAP.db ? 'gespeichert' : 'lokal gespeichert');
+}
+function userDoc(name) { return CAP.db.doc(`data/users/${CAP.uid}/${name}`); }
+
+function save(what) {
+  const all = Array.isArray(what) ? what : [what];
+  if (!CAP.db) {
+    lsSet({ profile: S.profile, isDemo: false, plan: S.plan, checkins: S.checkins.slice(-120), chat: S.chat.slice(-40), activities: S.activities.map(packAct) });
+    setSync('lokal gespeichert');
+    return;
+  }
+  setSync('speichert …');
+  all.forEach(w => {
+    if (w === 'profile') queueWrite('profile', () => userDoc('profile').set({ profile: S.profile, isDemo: false, updatedAt: new Date().toISOString() }));
+    if (w === 'plan') queueWrite('plan', () => S.plan ? userDoc('plan').set({ plan: S.plan }) : userDoc('plan').delete());
+    if (w === 'checkins') queueWrite('checkins', () => userDoc('checkins').set({ items: S.checkins.slice(-120) }));
+    if (w === 'chat') queueWrite('chat', () => userDoc('chat').set({ items: S.chat.slice(-40) }));
+    if (w === 'activities') {
+      const byYear = {};
+      S.activities.forEach(a => { const y = a.date.slice(0, 4); (byYear[y] = byYear[y] || []).push(packAct(a)); });
+      const years = Object.keys(byYear);
+      queueWrite('acts-index', () => userDoc('acts-index').set({ years }));
+      years.forEach(y => queueWrite('acts-' + y, () => userDoc('acts-' + y).set({ rows: byYear[y] })));
+      (S._knownYears || []).filter(y => !years.includes(y)).forEach(y => queueWrite('acts-' + y, () => userDoc('acts-' + y).delete()));
+      S._knownYears = years;
+    }
+  });
+}
+
+async function loadStored() {
+  if (CAP.db) {
+    const [p, plan, ck, chat, idx] = await Promise.all(['profile', 'plan', 'checkins', 'chat', 'acts-index'].map(n => userDoc(n).get().catch(() => ({ exists: false }))));
+    if (!p.exists) return false;
+    const pd = p.data();
+    S.profile = Object.assign({}, DEFAULT_PROFILE, pd.profile || {});
+    const legacyDemo = pd.isDemo !== false;
+    S.plan = plan.exists && !legacyDemo ? plan.data().plan : null;
+    if (legacyDemo) { dropDemoProfile(); S._legacy = true; }
+    S.checkins = ck.exists ? (ck.data().items || []) : [];
+    S.chat = chat.exists ? (chat.data().items || []) : [];
+    const years = idx.exists ? (idx.data().years || []) : [];
+    S._knownYears = years;
+    const docs = await Promise.all(years.map(y => userDoc('acts-' + y).get().catch(() => ({ exists: false }))));
+    S.activities = [];
+    docs.forEach(d => { if (d.exists) (d.data().rows || []).forEach(r => S.activities.push(unpackAct(r))); });
+    S.activities.sort((a, b) => (a.start || a.date) < (b.start || b.date) ? -1 : 1);
+    return true;
+  }
+  const v = lsGet();
+  if (!v) return false;
+  S.profile = Object.assign({}, DEFAULT_PROFILE, v.profile || {});
+  const legacyDemo = v.isDemo !== false;
+  S.plan = legacyDemo ? null : v.plan || null;
+  if (legacyDemo) { dropDemoProfile(); S._legacy = true; } S.checkins = v.checkins || []; S.chat = v.chat || [];
+  S.activities = (v.activities || []).map(unpackAct);
+  return true;
+}
+/** earlier versions stored example values; remove them so nothing fake remains */
+function dropDemoProfile() {
+  if (S.profile.name === 'Beispiel-Läufer' || (S.profile.maxHR === 188 && S.profile.restHR === 46)) Object.assign(S.profile, { name: '', maxHR: null, restHR: null });
+}
+
+function setSync(t) { const el = $('#sync'); if (el) el.textContent = t; }
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3800); }
+
+// ------------------------------------------------------------ capabilities
+async function initCapabilities() {
+  if (!window.claude || !window.claude.use) return;
+  const [db, user, sample, downloads] = await Promise.all(['db', 'user', 'sample', 'downloads'].map(n => window.claude.use(n).catch(() => null)));
+  CAP.sample = sample; CAP.downloads = downloads;
+  if (sample && sample.limits) { try { const l = await sample.limits(); CAP.tools = !!(l && l.tools); } catch (e) { CAP.tools = false; } }
+  if (db && user) {
+    const uid = await user.id().catch(() => null);
+    if (uid) { CAP.db = db; CAP.uid = uid; }
+  }
+}
+
+// ------------------------------------------------------------ charts (inline SVG)
+function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+
+/** Line chart: series share one y-axis. rows: [{label, values:{key:val}}] */
+function lineChart(id, rows, series, opts = {}) {
+  const W = 640, H = opts.h || 220, L = 34, R = 12, T = 12, B = 24;
+  const vals = rows.flatMap(r => series.map(s => r[s.key])).filter(v => v != null);
+  const max = niceMax(Math.max(...vals, 1)), min = 0;
+  const x = i => L + (W - L - R) * (rows.length > 1 ? i / (rows.length - 1) : 0.5);
+  const y = v => T + (H - T - B) * (1 - (v - min) / (max - min));
+  const ticks = [0, max / 2, max];
+  let g = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)" stroke-width="1"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${fmtNum(t)}</text>`).join('');
+  const xt = [];
+  rows.forEach((r, i) => { if (r.tick) xt.push(`<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${esc(r.tick)}</text>`); });
+  const paths = series.map(s => {
+    const d = rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(r[s.key]).toFixed(1)}`).join('');
+    const area = s.area ? `<path d="${d}L${x(rows.length - 1)},${y(0)}L${x(0)},${y(0)}Z" fill="${s.color}" opacity=".10"/>` : '';
+    const li = rows.length - 1;
+    return `${area}<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/><circle cx="${x(li)}" cy="${y(rows[li][s.key])}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`;
+  }).join('');
+  const baseline = `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/>`;
+  const legend = series.length > 1 ? `<div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
+  return `${legend}<div class="chart" data-chart="${id}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || '')}">${g}${baseline}${xt.join('')}${paths}<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--ink-2)" stroke-dasharray="3 3" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg><div class="tip" hidden></div></div>`;
+}
+
+/** Bar chart; rows [{label, v, tick, color?, tip}] */
+function barChart(id, rows, opts = {}) {
+  const W = 640, H = opts.h || 180, L = 34, R = 8, T = 10, B = 24;
+  const hasNeg = rows.some(r => r.v < 0);
+  const maxAbs = niceMax(Math.max(...rows.map(r => Math.abs(r.v)), 1));
+  const min = hasNeg ? -maxAbs : 0, max = maxAbs;
+  const y = v => T + (H - T - B) * (1 - (v - min) / (max - min));
+  const bw = (W - L - R) / rows.length;
+  const ticks = hasNeg ? [min, 0, max] : [0, max / 2, max];
+  let g = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${fmtNum(t)}</text>`).join('');
+  const bars = rows.map((r, i) => {
+    const x0 = L + i * bw + 1, w = Math.max(2, bw - 2);
+    const y0 = y(Math.max(0, r.v)), h = Math.abs(y(r.v) - y(0));
+    const rad = Math.min(4, w / 2, h);
+    const up = r.v >= 0;
+    const d = h < 0.5 ? '' : up
+      ? `M${x0},${y0 + h}V${y0 + rad}Q${x0},${y0} ${x0 + rad},${y0}H${x0 + w - rad}Q${x0 + w},${y0} ${x0 + w},${y0 + rad}V${y0 + h}Z`
+      : `M${x0},${y(0)}V${y(0) + h - rad}Q${x0},${y(0) + h} ${x0 + rad},${y(0) + h}H${x0 + w - rad}Q${x0 + w},${y(0) + h} ${x0 + w},${y(0) + h - rad}V${y(0)}Z`;
+    return `<path d="${d}" fill="${r.color || 'var(--s1)'}"/>${r.tick ? `<text x="${x0 + w / 2}" y="${H - 6}" text-anchor="middle">${esc(r.tick)}</text>` : ''}`;
+  }).join('');
+  return `<div class="chart" data-chart="${id}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || '')}">${g}${bars}<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg><div class="tip" hidden></div></div>`;
+}
+
+const CHART_DATA = {};
+function bindChart(id, rows, fmt, n) {
+  const el = document.querySelector(`[data-chart="${id}"]`); if (!el) return;
+  const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), xh = svg.querySelector('.xh');
+  const W = 640, L = 34, R = id.startsWith('bar') ? 8 : 12;
+  const move = ev => {
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX - r.left) / r.width * W;
+    let i;
+    if (n === 'bar') i = Math.floor((px - L) / ((W - L - R) / rows.length));
+    else i = Math.round((px - L) / (W - L - R) * (rows.length - 1));
+    if (i < 0 || i >= rows.length) { tip.hidden = true; if (xh) xh.setAttribute('visibility', 'hidden'); return; }
+    const xpos = n === 'bar' ? L + (i + 0.5) * (W - L - R) / rows.length : L + (W - L - R) * i / Math.max(1, rows.length - 1);
+    if (xh) { xh.setAttribute('x1', xpos); xh.setAttribute('x2', xpos); xh.setAttribute('visibility', 'visible'); }
+    tip.innerHTML = fmt(rows[i]);
+    tip.hidden = false;
+    const left = xpos / W * r.width;
+    tip.style.left = Math.min(Math.max(left, 70), r.width - 70) + 'px';
+    tip.style.top = '14px';
+  };
+  svg.addEventListener('pointermove', move);
+  svg.addEventListener('pointerleave', () => { tip.hidden = true; if (xh) xh.setAttribute('visibility', 'hidden'); });
+}
+// ------------------------------------------------------------ helpers for workouts
+function zonesNow() { return S.derived && S.derived.zones; }
+function stepsHtml(dsl, rp) {
+  const z = zonesNow();
+  let steps; try { steps = E.parseWorkout(dsl); } catch (e) { return `<p class="small" style="color:var(--bad)">${esc(e.message)}</p>`; }
+  const line = s => {
+    const r = E.resolveTarget(s.target, z, rp);
+    const chip = s.target.type === 'zone' ? `<span class="zchip z${s.target.zone}">Z${s.target.zone}</span>` : s.target.type === 'rp' ? `<span class="zchip" style="background:var(--accent);color:var(--accent-ink)">RP</span>` : `<span class="zchip" style="background:var(--ink-2)">P</span>`;
+    const dur = s.dur.type === 'open' ? 'bis Lap' : s.dur.type === 'distance' ? (s.dur.value >= 1000 ? fmtNum(s.dur.value / 1000, s.dur.value % 1000 ? 1 : 0) + ' km' : s.dur.value + ' m') : (s.dur.value < 120 && s.dur.value % 60 ? s.dur.value + ' s' : fmtNum(s.dur.value / 60, s.dur.value % 60 ? 1 : 0) + ' min');
+    const lab = { warmup: 'Einlaufen', cooldown: 'Auslaufen', recovery: 'Pause', active: 'Laufen' }[s.intensity];
+    return `${chip}<span><b>${dur}</b> ${lab}${r ? ` <span class="mono small ink2">${E.fmtPace(r.fast)}–${E.fmtPace(r.slow)}</span>` : ''}</span>`;
+  };
+  return `<ul class="steps">${steps.map(s => s.kind === 'repeat'
+    ? `<li><span class="zchip" style="background:var(--surface-2);color:var(--ink);border:1px solid var(--line)">${s.count}×</span><span class="stack" style="gap:4px">${s.steps.map(x => `<span class="row" style="gap:8px;flex-wrap:nowrap">${line(x)}</span>`).join('')}</span></li>`
+    : `<li>${line(s)}</li>`).join('')}</ul>`;
+}
+function doneFor(date) {
+  return S.activities.filter(a => a.date === date && a.sport === 'run');
+}
+function latestCheckin() { return S.checkins.length ? S.checkins[S.checkins.length - 1] : null; }
+function tsbState(t) { return t > 5 ? ['good', 'frisch'] : t >= -10 ? ['neutral', 'ausgeglichen'] : t >= -30 ? ['warn', 'produktiv belastet'] : ['bad', 'hohe Ermüdung']; }
+function acwrState(a) { return a == null ? ['neutral', 'zu wenig Daten'] : a < 0.8 ? ['warn', 'unter Gewohnheit'] : a <= 1.3 ? ['good', 'im Rahmen'] : a <= 1.5 ? ['warn', 'erhöht'] : ['bad', 'Sprung zu groß']; }
+
+// ------------------------------------------------------------ view: Heute
+function viewHeute() {
+  const D = S.derived, m = D.metrics, z = D.zones;
+  const planToday = S.plan ? E.planDayByDate(S.plan, TODAY) : null;
+  const next = S.plan ? S.plan.weeks.flatMap(w => w.days).find(d => d.date > TODAY) : null;
+  const ck = latestCheckin(); const ckToday = ck && ck.date === TODAY ? ck : null;
+  const rd = ckToday ? E.readiness(ckToday, m, S.profile.restHR) : null;
+  const done = doneFor(TODAY);
+  let hero;
+  if (planToday) {
+    const d = planToday.day;
+    hero = `<div class="wk-hero"><span class="lanes"></span>
+      <div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(planToday.week.phaseLabel)}, Woche ${planToday.week.index}</div>
+      <h2>${esc(d.title)}</h2>
+      <div class="row small" style="gap:14px"><span class="mono">≈ ${fmtNum(d.estKm, 1)} km</span><span class="mono">≈ ${d.estMin} min</span>${done.length ? `<span class="pill good">erledigt: ${fmtNum(done.reduce((s, a) => s + a.distance, 0) / 1000, 1)} km</span>` : ''}</div>
+      ${stepsHtml(d.dsl, S.plan.rpPace)}
+      ${d.notes ? `<p class="small" style="opacity:.8">${esc(d.notes)}</p>` : ''}
+      <div class="row"><button class="btn primary" data-act="open-day" data-date="${d.date}">Details &amp; Export</button><button class="btn" data-act="goto" data-tab="coach">Mit Coach anpassen</button></div></div>`;
+  } else if (S.plan) {
+    hero = `<div class="wk-hero"><span class="lanes"></span><div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</div><h2>Ruhetag</h2>
+      ${next ? `<p style="opacity:.85">Nächste Einheit: <b>${esc(next.title)}</b> · ${esc(fmtDate(next.date))}</p>` : ''}
+      ${next ? `<div class="row"><button class="btn" data-act="open-day" data-date="${next.date}">Nächste Einheit ansehen</button></div>` : ''}</div>`;
+  } else {
+    hero = `<div class="wk-hero"><span class="lanes"></span><div class="eyebrow">Noch kein Plan</div><h2>Plan erstellen</h2>
+      <div class="row"><button class="btn primary" data-act="goto" data-tab="plan">Zum Planer</button></div></div>`;
+  }
+  const readinessCard = `<div class="card readiness">
+      <div class="card-h" style="margin:0"><h3>Tagesform</h3>${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">${rd.level === 'go' ? 'bereit' : rd.level === 'caution' ? 'vorsichtig' : 'erholen'}</span>` : ''}</div>
+      ${rd ? `<div class="gauge"><span class="v num">${rd.score}</span><span class="muted">/ 100</span></div>
+        <div class="meter"><i style="width:${rd.score}%;background:var(--${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'})"></i></div>
+        <p>${esc(rd.advice)}</p>`
+      : `<p class="ink2">Noch kein Check-in heute.</p>`}
+      <div class="row"><button class="btn ${rd ? '' : 'dark'}" data-act="checkin">${rd ? 'Check-in ändern' : 'Check-in machen'}</button></div>
+    </div>`;
+  const [tc, tl] = tsbState(m.tsb), [ac, al] = acwrState(m.acwr);
+  const metrics = `<div class="metrics">
+      <div class="metric"><span class="eyebrow">VO₂max</span><span class="v">${D.vdot ? fmtNum(D.vdot, 1) : '–'}</span></div>
+      <div class="metric"><span class="eyebrow">Fitness (CTL)</span><span class="v">${fmtNum(m.ctl)}</span></div>
+      <div class="metric"><span class="eyebrow">Ermüdung (ATL)</span><span class="v">${fmtNum(m.atl)}</span></div>
+      <div class="metric"><span class="eyebrow">Form (TSB)</span><span class="v">${m.tsb > 0 ? '+' : ''}${fmtNum(m.tsb)}</span><span><span class="pill ${tc}">${tl}</span></span></div>
+      <div class="metric"><span class="eyebrow">Akut : chronisch</span><span class="v">${m.acwr == null ? '–' : fmtNum(m.acwr, 2)}</span><span><span class="pill ${ac}">${al}</span></span></div>
+      <div class="metric"><span class="eyebrow">Letzte 7 Tage</span><span class="v">${fmtNum(m.km7)}<small>km</small></span><span class="d">Ø 4 Wochen ${fmtNum(m.kmWeekAvg4)} km · Ø 12 Wo. ${fmtNum(m.kmWeekAvg12)} km</span></div>
+    </div>`;
+  const ser = D.series.slice(-120);
+  const rows = ser.map((d, i) => ({ date: d.date, ctl: d.ctl, atl: d.atl, tsb: d.tsb, tick: (i % 30 === 0 || i === ser.length - 1) ? fmtDate(d.date, { day: '2-digit', month: '2-digit' }) : '' }));
+  CHART_DATA.fit = rows;
+  const fitChart = `<div class="card"><div class="card-h"><h3>Fitness &amp; Ermüdung</h3><span class="small muted">120 Tage</span></div>
+      ${lineChart('fit', rows, [{ key: 'ctl', name: 'Fitness (CTL)', color: 'var(--s1)', area: true }, { key: 'atl', name: 'Ermüdung (ATL)', color: 'var(--s2)' }], { label: 'Verlauf CTL und ATL' })}
+      <div class="eyebrow" style="margin-top:12px">Form (TSB)</div>
+      ${barChart('bar-tsb', rows.map(r => ({ v: r.tsb, tick: r.tick, color: r.tsb >= 0 ? 'var(--z2)' : 'var(--line-strong)', date: r.date })), { h: 110, label: 'Form TSB' })}
+    </div>`;
+  const zoneCard = z ? zonesCard(D) : `<div class="card"><h3>Zonen</h3><p class="ink2">Noch keine Bestleistung eingetragen.</p><div class="row" style="margin-top:10px"><button class="btn" data-act="goto" data-tab="daten">Bestleistung eintragen</button></div></div>`;
+  const wk = D.weekly;
+  const wkRows = wk.map((w, i) => ({ v: w.km, tick: i % 2 === 0 || i === wk.length - 1 ? fmtDate(w.week, { day: '2-digit', month: '2-digit' }) : '', color: i === wk.length - 1 ? 'var(--accent)' : 'var(--s1)', w }));
+  CHART_DATA.wk = wkRows;
+  const weekCard = `<div class="card"><div class="card-h"><h3>Wochenumfang</h3><span class="small muted">km · 16 Wochen</span></div>${barChart('bar-wk', wkRows, { h: 170, label: 'Wochenkilometer' })}</div>`;
+  const perfCard = D.perf ? `<div class="card"><div class="card-h"><h3>Leistung &amp; Prognosen</h3></div>
+      <div class="metrics" style="margin-bottom:12px">
+        <div class="metric"><span class="eyebrow">Kritische Geschw.</span><span class="v num" style="font-size:1.6rem">${E.fmtPace(1000 / D.perf.cs)}<small>/km</small></span><span class="d">Tempo, das du etwa 30–40 min halten kannst – die Grenze zwischen „hart, aber stabil“ und „Ermüdung baut sich auf“.</span></div>
+                <div class="metric"><span class="eyebrow">VDOT</span><span class="v num" style="font-size:1.6rem">${fmtNum(D.vdot, 1)}</span><span class="d">Leistungsindex nach Jack Daniels aus deinen Bestzeiten. Entspricht ungefähr der VO₂max, die zu diesen Zeiten passt.</span></div>
+      </div>
+      <div class="tbl-wrap"><table><thead><tr><th>Strecke</th><th class="num">Prognose</th><th class="num">Pace</th></tr></thead><tbody>
+      ${D.predictions.map(p => `<tr><td>${esc(E.distLabel(p.distance))}</td><td class="num mono">${E.fmtTime(p.time)}</td><td class="num mono">${E.fmtPace(p.time / (p.distance / 1000))}</td></tr>`).join('')}
+      </tbody></table></div></div>` : '';
+  const dist = D.dist;
+  const distCard = dist && dist.totalSec > 60 ? `<div class="card"><div class="card-h"><h3>Intensitätsverteilung</h3><span class="small muted">28 Tage</span></div>
+      <div class="zonebar" style="height:26px">${dist.share.map((s, i) => s > 0.005 ? `<div class="z${i + 1}" style="flex:${s}" title="Z${i + 1}: ${Math.round(s * 100)} %">${s > 0.07 ? `Z${i + 1}` : ''}</div>` : '').join('')}</div>
+      <div class="row small" style="margin-top:8px;gap:16px"><span>Unter LT1 <b class="num">${Math.round(dist.low * 100)} %</b></span><span>LT1–Mitte <b class="num">${Math.round(dist.mid * 100)} %</b></span><span>Schwelle und darüber <b class="num">${Math.round(dist.high * 100)} %</b></span></div>
+</div>` : '';
+  const an = D.analysis;
+  const kv = (k, v) => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding-block:6px"><span class="ink2">${k}</span><span class="mono">${v}</span></div>`;
+  const status = an.recoveryRemaining > 0 ? '<span class="pill warn">Regeneration</span>' : an.detrained ? '<span class="pill warn">Wiedereinstieg</span>' : an.recentBlock ? '<span class="pill good">frischer Block</span>' : '<span class="pill neutral">normal</span>';
+  const histCard = `<div class="card"><div class="card-h"><h3>Historie</h3>${status}</div><div>
+      ${kv('Letzter Wettkampf', an.lastRace ? `${esc(E.distLabel(an.lastRace.distance))}${an.lastRace.time ? ' · ' + E.fmtTime(an.lastRace.time) : ''} · vor ${an.daysSinceRace} T.` : '–')}
+      ${kv('Regeneration offen', an.recoveryRemaining > 0 ? an.recoveryRemaining + ' Tage' : '–')}
+      ${kv('Letzter Lauf', an.gapDays == null ? '–' : `vor ${an.gapDays} T.`)}
+      ${kv('Längste Pause (6 Wo.)', an.longestGap42 + ' Tage')}
+      ${kv('CTL / Max. 90 Tage', `${fmtNum(an.ctl)} / ${fmtNum(an.peakCtl90)}`)}
+    </div></div>`;
+  if (!S.activities.length && !(S.profile.efforts || []).length) return onboardingHtml();
+  return `${S.syncing ? '<div class="banner"><p><span class="spin"></span> Trainingshistorie wird geladen …</p></div>' : ''}
+    ${readinessCard}
+    ${hero}
+    <div class="grid g2">${weekCard}${distCard}</div>
+    ${fitChart}
+    <div class="grid g2">${perfCard}${zoneCard}</div>
+    ${metrics}`;
+}
+
+function onboardingHtml() {
+  const sv = srv(), c = (sv && sv.connections) || {};
+  if (S.syncing) return `<section class="card stack" style="gap:12px;padding:24px"><h2><span class="spin"></span> Trainingshistorie wird geladen</h2></section>`;
+  return `<section class="card stack" style="gap:16px;padding:24px"><span class="eyebrow">Start</span><h2>Trainingshistorie verbinden</h2>
+    <div class="grid g3">
+      ${sv && c.garmin ? `<div class="stack"><b>Garmin</b><button class="btn primary" data-act="gm-sync" ${GM.busy ? 'disabled' : ''}>${GM.busy ? '<span class="spin"></span> lädt …' : 'Synchronisieren'}</button></div>` : ''}
+      <div class="stack"><b>Dateien</b><button class="btn" data-act="goto" data-tab="daten">Importieren</button></div>
+      <div class="stack"><b>Bestleistung</b><button class="btn" data-act="goto" data-tab="daten">Eintragen</button></div>
+    </div></section>`;
+}
+
+function zonesCard(D) {
+  const z = D.zones, a = z.anchors;
+  const widths = z.widths.slice(); widths[0] = z.zones[0].speedHigh * 0.14; // Z1 has no lower bound; draw a representative slice
+  const tot = widths.reduce((s, w) => s + w, 0);
+  const src = S.profile.lt1Pace || S.profile.lt2Pace ? 'aus deinen Schwellenwerten' : 'geschätzt aus Bestleistungen (kritische Geschwindigkeit)';
+  return `<div class="card"><div class="card-h"><h3>Pace-Zonen</h3><span class="small mono ink2">LT1 ${E.fmtPace(a.lt1Pace)} · LT2 ${E.fmtPace(a.lt2Pace)} · CS ${E.fmtPace(a.csPace)}</span></div>
+    <div class="zonebar" aria-hidden="true">${z.zones.map((q, i) => `<div class="z${i + 1}" style="flex:${Math.max(widths[i] / tot, 0.04)}">${q.id}</div>`).join('')}</div>
+    <div class="tbl-wrap" style="margin-top:10px"><table><thead><tr><th>Zone</th><th class="num">Pace /km</th></tr></thead><tbody>
+    ${z.zones.map((q, i) => `<tr><td><span class="zchip z${i + 1}">${q.id}</span> ${esc(q.name)}</td><td class="num mono">${q.paceSlow ? `${E.fmtPace(q.paceFast)}–${E.fmtPace(q.paceSlow)}` : `langsamer als ${E.fmtPace(q.paceFast)}`}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="small muted" style="margin-top:8px">Zonen ${src}. Die Grenzen sind Richtwerte, keine exakten Schwellen.</p>
+    </div>`;
+}
+// ------------------------------------------------------------ view: Plan
+const W = { dist: '10k', customKm: '', date: E.isoDate(E.addDays(TODAY, 77)), target: '', start: TODAY, name: '', wish: '', mode: 'base', showPast: false, confirmNew: false };
+const MODE_INFO = { easy: ['Locker', 'Fit bleiben, Spaß am Laufen. Weniger Umfang, eine harte Einheit pro Woche.'], base: ['Base', 'Solider Aufbau auf deinem Niveau. Zwei Qualitätseinheiten, Umfang leicht über deinem Schnitt.'], allin: ['All-in', 'Bestzeit-Modus. Mehr Kilometer und Lauftage, schnellere Steigerung – braucht Zeit und Erholung.'] };
+const AV_LABEL = { none: 'Keine', little: 'Wenig', much: 'Viel' };
+
+function goalFromWizard() {
+  const distance = W.dist === 'custom' ? (parseFloat(String(W.customKm).replace(',', '.')) || 10) * 1000 : E.DISTANCES[W.dist];
+  const tt = W.target ? E.parseTime(W.target) : null;
+  const targetTime = tt && isFinite(tt) && tt > 0 ? tt : null;
+  return { distance, raceDate: W.date, startDate: W.start || TODAY, targetTime, mode: targetTime ? null : W.mode, name: W.name || E.distLabel(distance) };
+}
+function wizardValid() {
+  if (!W.date || W.date <= (W.start || TODAY)) return 'Das Wettkampfdatum muss nach dem Startdatum liegen.';
+  if (E.daysBetween(W.start || TODAY, W.date) > 7 * 30) return 'Maximal 30 Wochen Planlänge.';
+  if (W.target && !(E.parseTime(W.target) > 0)) return 'Zielzeit bitte als h:mm:ss oder mm:ss.';
+  return null;
+}
+
+function viewPlan() {
+  if (!S.plan) return wizardHtml();
+  const P = S.plan, z = zonesNow();
+  const daysTo = E.daysBetween(TODAY, P.goal.raceDate);
+  const curIdx = P.weeks.findIndex(w => TODAY >= w.start && TODAY < E.isoDate(E.addDays(w.start, 7)));
+  const weeks = P.weeks.map((w, i) => ({ w, i })).filter(({ w, i }) => W.showPast || i >= curIdx || curIdx < 0);
+  const hiddenCount = P.weeks.length - weeks.length;
+  return `<section class="card"><div class="card-h"><div class="stack" style="gap:4px"><span class="eyebrow">${P.source === 'ai' ? 'Plan · KI-Feinschliff' : 'Plan · Engine'}${P.modeLabel ? ' · ' + esc(P.modeLabel) : ''} · erstellt ${esc(fmtDate(P.createdAt.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' }))}</span>
+    <h2>${esc(P.goal.name)} · ${esc(fmtDate(P.goal.raceDate, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }))}</h2></div>
+    <div class="row"><button class="btn primary" data-act="export-plan" ${CAP.downloads ? '' : 'disabled'}>Ganzen Plan exportieren</button>
+    ${W.confirmNew ? `<button class="btn danger" data-act="new-plan-yes">Plan wirklich verwerfen</button><button class="btn ghost" data-act="new-plan-no">Abbrechen</button>` : `<button class="btn" data-act="new-plan">Neuer Plan</button>`}</div></div>
+    <div class="metrics" style="margin-bottom:14px">
+      <div class="metric"><span class="eyebrow">Noch</span><span class="v">${daysTo >= 0 ? daysTo : '–'}<small>Tage</small></span></div>
+      <div class="metric"><span class="eyebrow">Renntempo</span><span class="v num" style="font-size:1.6rem">${E.fmtPace(P.rpPace)}<small>/km</small></span></div>
+      <div class="metric"><span class="eyebrow">Prognose heute</span><span class="v num" style="font-size:1.6rem">${P.predicted ? E.fmtTime(P.predicted) : '–'}</span></div>
+      <div class="metric"><span class="eyebrow">Umfang</span><span class="v num" style="font-size:1.6rem">${fmtNum(P.volume.startKm)}→${fmtNum(P.volume.peakKm)}<small>km/Wo</small></span></div>
+    </div>
+    <div class="phasebar">${P.skeleton.phases.map(p => `<div class="ph-${p.id}" style="flex:${p.weeks}" title="${esc(p.name)}: ${p.weeks} Wochen">${esc(p.name)} · ${p.weeks}</div>`).join('')}</div>
+    ${P.aiSummary ? `<p class="small ink2" style="margin-top:12px">${esc(P.aiSummary)}</p>` : ''}
+  </section>
+  ${hiddenCount ? `<button class="btn ghost" data-act="toggle-past">${hiddenCount} vergangene Woche(n) anzeigen</button>` : W.showPast && curIdx > 0 ? `<button class="btn ghost" data-act="toggle-past">Vergangene Wochen ausblenden</button>` : ''}
+  <div class="stack" style="gap:14px">${weeks.map(({ w, i }) => weekHtml(w, i === curIdx)).join('')}</div>`;
+}
+
+function weekHtml(w, current) {
+  const end = E.addDays(w.start, 6);
+  const actual = S.activities.filter(a => a.sport === 'run' && a.date >= w.start && a.date <= E.isoDate(end)).reduce((s, a) => s + a.distance / 1000, 0);
+  const cells = [];
+  for (let d = 0; d < 7; d++) {
+    const date = E.isoDate(E.addDays(w.start, d));
+    const day = w.days.find(x => x.dow === d);
+    const done = doneFor(date);
+    const isToday = date === TODAY;
+    if (!day) { cells.push(`<div class="day rest ${isToday ? 'today-d' : ''}"><span class="dn">${E.DOW_DE[d]} ${E.parseDate(date).getDate()}.</span><span class="muted small">Ruhetag</span>${done.length ? `<span class="done-mark small">✓ ${fmtNum(done.reduce((s, a) => s + a.distance, 0) / 1000, 1)} km</span>` : ''}</div>`); continue; }
+    cells.push(`<button class="day t-${day.type} ${isToday ? 'today-d' : ''}" data-act="open-day" data-date="${date}"><span class="bar"></span><span class="dn">${E.DOW_DE[d]} ${E.parseDate(date).getDate()}.</span><span class="tt">${esc(day.title)}${day.error ? ' ⚠' : ''}</span><span class="km">${fmtNum(day.estKm, 1)} km${done.length ? ` <span class="done-mark">✓</span>` : ''}</span></button>`);
+  }
+  return `<article class="week ${current ? 'current' : ''}"><div class="week-h"><b>Woche ${w.index}</b><span class="pill plain ${w.phase === 'taper' ? 'warn' : 'neutral'} ph-${w.phase}">${esc(w.phaseLabel)}${w.down ? ' · Entlastung' : ''}</span>
+    <span class="small muted">${esc(fmtDate(w.start, { day: '2-digit', month: '2-digit' }))}–${esc(fmtDate(end, { day: '2-digit', month: '2-digit' }))}</span>
+    <span class="small mono" style="margin-left:auto">geplant ${fmtNum(w.estKm)} km${actual > 0 ? ` · gelaufen ${fmtNum(actual)} km` : ''}</span>
+    <button class="btn ghost small" data-act="export-week" data-week="${w.index}" ${CAP.downloads ? '' : 'disabled'} title="Woche exportieren">Export</button></div>
+    <div class="days">${cells.join('')}</div></article>`;
+}
+
+// ------------------------------------------------------------ view: Kalender
+const CAL = { month: TODAY.slice(0, 7) };
+const SPORT_DE = { run: 'Lauf', bike: 'Rad', swim: 'Schwimmen', other: 'Training' };
+function shiftMonth(ym, n) { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+function viewKalender() {
+  const [y, m] = CAL.month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1), last = new Date(y, m, 0);
+  const start = E.addDays(first, -((first.getDay() + 6) % 7));
+  const end = E.addDays(last, (7 - last.getDay()) % 7);
+  const cells = []; let kmDone = 0, kmPlan = 0, nDone = 0;
+  for (let d = start; d <= end; d = E.addDays(d, 1)) {
+    const date = E.isoDate(d), inMonth = date.slice(0, 7) === CAL.month;
+    const pd = S.plan ? E.planDayByDate(S.plan, date) : null;
+    const day = pd && pd.day;
+    const acts = S.activities.filter(a => a.date === date);
+    const runs = acts.filter(a => a.sport === 'run');
+    if (inMonth) { kmDone += runs.reduce((s, a) => s + a.distance / 1000, 0); nDone += acts.length; if (day) kmPlan += day.estKm || 0; }
+    const missed = day && date < TODAY && !runs.length;
+    const evs = [];
+    if (day) evs.push(`<button class="ev t-${day.type}" data-act="open-day" data-date="${date}" title="${esc(day.title)}"><b>${esc(day.title)}</b><span class="mono">≈ ${fmtNum(day.estKm, 1)} km${missed ? ' · <span style="color:var(--bad)">nicht erledigt</span>' : ''}</span></button>`);
+    acts.forEach(a => evs.push(`<button class="ev done" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}" title="Details: ${esc(a.name || SPORT_DE[a.sport] || a.sport)}"><b>✓ ${esc(a.name || SPORT_DE[a.sport] || a.sport)}</b><span class="mono">${a.distance ? fmtNum(a.distance / 1000, 1) + ' km · ' : ''}${E.fmtTime(a.duration)}${a.sport === 'run' && a.distance ? ' · ' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km' : ''}</span></button>`));
+    cells.push(`<div class="cal-d ${inMonth ? '' : 'out'} ${date === TODAY ? 'today-d' : ''} ${evs.length ? '' : 'empty'}"><span class="n">${d.getDate()}.<span class="wd">${E.DOW_DE[(d.getDay() + 6) % 7]}</span></span><div class="evs">${evs.join('')}</div></div>`);
+  }
+  const title = first.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+  return `<section class="card"><div class="card-h"><div class="stack" style="gap:2px"><span class="eyebrow">Kalender</span><h2>${esc(title)}</h2></div>
+      <div class="row"><button class="btn" data-act="cal-prev" aria-label="Vorheriger Monat">←</button><button class="btn" data-act="cal-today">Heute</button><button class="btn" data-act="cal-next" aria-label="Nächster Monat">→</button></div></div>
+    <div class="metrics">
+      <div class="metric"><span class="eyebrow">Gelaufen</span><span class="v">${fmtNum(kmDone)}<small>km</small></span></div>
+      <div class="metric"><span class="eyebrow">Geplant</span><span class="v">${S.plan ? fmtNum(kmPlan) : '–'}<small>${S.plan ? 'km' : ''}</small></span></div>
+      <div class="metric"><span class="eyebrow">Aktivitäten</span><span class="v">${nDone}</span></div>
+    </div></section>
+    <div class="cal-legend"><span><i style="background:var(--z1)"></i>locker</span><span><i style="background:var(--z2)"></i>lang</span><span><i style="background:var(--z4)"></i>Qualität</span><span><i style="background:var(--accent)"></i>Wettkampf</span><span><i style="background:var(--good)"></i>erledigt</span></div>
+    <div class="cal"><div class="cal-h">${E.DOW_DE.map(x => `<span>${x}</span>`).join('')}</div><div class="cal-g">${cells.join('')}</div></div>
+    ${S.plan ? '' : '<p class="small muted">Noch kein Plan – im Kalender stehen nur erledigte Aktivitäten. <button class="btn ghost small" data-act="goto" data-tab="plan">Plan erstellen</button></p>'}`;
+}
+
+// ------------------------------------------------------------ Aktivität im Detail
+let ACT = null; // { start, date, data, err, loading }
+function actHost() { let el = $('#act-overlay'); if (!el) { el = document.createElement('div'); el.id = 'act-overlay'; document.body.appendChild(el); } return el; }
+async function openAct(start, date) {
+  const a = S.activities.find(x => x.start === start) || null;
+  ACT = { start, date, act: a, data: null, err: null, loading: !!(a && a.source === 'garmin' && srv()) };
+  renderAct();
+  if (!ACT.loading) return;
+  try {
+    const r = await fetch('/api/garmin/activity?start=' + encodeURIComponent(start)); const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Details nicht verfügbar');
+    if (ACT && ACT.start === start) { ACT.data = j; ACT.loading = false; renderAct(); }
+  } catch (e) { if (ACT && ACT.start === start) { ACT.err = e.message; ACT.loading = false; renderAct(); } }
+}
+/** compact SVG line chart with its own y-range; xs in seconds */
+function miniChart(pts, o) {
+  const P = pts.filter(p => p.y != null && isFinite(p.y));
+  if (P.length < 3) return '';
+  const W = 680, H = o.h || 150, L = 44, R = 8, T = 8, B = 22;
+  let lo = Math.min(...P.map(p => p.y)), hi = Math.max(...P.map(p => p.y));
+  if (o.clip) { const ys = P.map(p => p.y).sort((a, b) => a - b); lo = ys[Math.floor(ys.length * 0.02)]; hi = ys[Math.ceil(ys.length * 0.98) - 1]; }
+  if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const x0 = P[0].x, x1 = P[P.length - 1].x || 1;
+  const X = x => L + (x - x0) / (x1 - x0 || 1) * (W - L - R);
+  const Y = y => { const v = Math.min(hi, Math.max(lo, y)); const f = (v - lo) / (hi - lo); return o.invert ? T + f * (H - T - B) : H - B - f * (H - T - B); };
+  const d = P.map((p, i) => (i ? 'L' : 'M') + X(p.x).toFixed(1) + ' ' + Y(p.y).toFixed(1)).join('');
+  const area = o.area ? `<path d="${d}L${X(x1).toFixed(1)} ${H - B}L${X(x0).toFixed(1)} ${H - B}Z" fill="${o.color}" opacity=".12"/>` : '';
+  const ticks = [lo + pad, (lo + hi) / 2, hi - pad];
+  const xt = []; const span = x1 - x0; const stepMin = span > 5400 ? 30 : span > 2400 ? 10 : 5;
+  for (let m = 0; m * 60 <= span; m += stepMin) xt.push(x0 + m * 60);
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label)}">
+    ${ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${esc(o.fmt(t))}</text>`).join('')}
+    ${xt.map(x => `<text x="${X(x)}" y="${H - 6}" text-anchor="middle">${Math.round((x - x0) / 60)}′</text>`).join('')}
+    ${area}<path d="${d}" fill="none" stroke="${o.color}" stroke-width="1.6" stroke-linejoin="round"/></svg></div>`;
+}
+function renderAct() {
+  const host = actHost();
+  if (!ACT) { host.innerHTML = ''; return; }
+  const a = ACT.act || {}, D = ACT.data, s = (D && D.summary) || {};
+  const run = (s.sport || '').includes('run') || a.sport === 'run';
+  const dist = s.total_distance_m ?? a.distance, mov = s.total_timer_time_s ?? a.duration;
+  const pace = sp => sp > 0.3 ? E.fmtPace(1000 / sp) : '–';
+  const kv = (k, v) => v == null || v === '' || v === '–' ? '' : `<div class="metric"><span class="eyebrow">${k}</span><span class="v num" style="font-size:1.35rem">${v}</span></div>`;
+  const vals = [
+    kv('Distanz', dist ? fmtNum(dist / 1000, 2) + '<small>km</small>' : null),
+    kv('Bewegungszeit', mov ? E.fmtTime(mov) : null),
+    kv('Gesamtzeit', s.total_elapsed_time_s && Math.abs(s.total_elapsed_time_s - mov) > 30 ? E.fmtTime(s.total_elapsed_time_s) : null),
+    kv(run ? 'Ø Pace' : 'Ø Tempo', dist && mov ? (run ? E.fmtPace(mov / (dist / 1000)) + '<small>/km</small>' : fmtNum(dist / mov * 3.6, 1) + '<small>km/h</small>') : null),
+    kv(run ? 'Schnellste Pace' : 'Max. Tempo', s.max_speed_mps ? (run ? pace(s.max_speed_mps) + '<small>/km</small>' : fmtNum(s.max_speed_mps * 3.6, 1) + '<small>km/h</small>') : null),
+    kv('Ø HF', (s.avg_heart_rate ?? a.hr) ? Math.round(s.avg_heart_rate ?? a.hr) + '<small>bpm</small>' : null),
+    kv('Max. HF', (s.max_heart_rate ?? a.maxHr) ? Math.round(s.max_heart_rate ?? a.maxHr) + '<small>bpm</small>' : null),
+    kv('Anstieg', s.total_ascent_m != null ? Math.round(s.total_ascent_m) + '<small>m</small>' : null),
+    kv('Abstieg', s.total_descent_m != null ? Math.round(s.total_descent_m) + '<small>m</small>' : null),
+    kv('Ø Kadenz', s.avg_cadence ? Math.round(s.avg_cadence) + `<small>${run ? 'spm' : 'rpm'}</small>` : null),
+    kv('Max. Kadenz', s.max_cadence ? Math.round(s.max_cadence) + `<small>${run ? 'spm' : 'rpm'}</small>` : null),
+    kv('Ø Leistung', s.avg_power_w ? Math.round(s.avg_power_w) + '<small>W</small>' : null),
+    kv('Norm. Leistung', s.normalized_power_w ? Math.round(s.normalized_power_w) + '<small>W</small>' : null),
+    kv('Max. Leistung', s.max_power_w ? Math.round(s.max_power_w) + '<small>W</small>' : null),
+    kv('Trainingseffekt aerob', s.aerobic_training_effect != null ? fmtNum(s.aerobic_training_effect, 1) : null),
+    kv('Trainingseffekt anaerob', s.anaerobic_training_effect != null ? fmtNum(s.anaerobic_training_effect, 1) : null),
+    kv('TSS', s.training_stress_score ? Math.round(s.training_stress_score) : null),
+    kv('Kalorien', s.total_calories ? s.total_calories + '<small>kcal</small>' : null),
+    kv('Temperatur', s.avg_temperature_c != null ? Math.round(s.avg_temperature_c) + '<small>°C</small>' : null),
+    kv('Runden', s.num_laps || null)
+  ].join('');
+  let body = '';
+  if (ACT.loading) body = '<p class="ink2"><span class="spin"></span> Details werden aus der Garmin-Datenbank geladen …</p>';
+  else if (ACT.err) body = `<p class="small" style="color:var(--bad)">${esc(ACT.err)}</p>`;
+  else if (!D) body = '<p class="small muted">Für diese Aktivität gibt es keine Detaildaten (nicht aus Garmin importiert).</p>';
+  if (D) {
+    const ser = D.series || [];
+    const hr = miniChart(ser.map(p => ({ x: p.t, y: p.hr })), { color: 'var(--bad)', label: 'Pulskurve', fmt: v => Math.round(v), area: true });
+    const pc = run ? miniChart(ser.map(p => ({ x: p.t, y: p.speed > 0.8 ? 1000 / p.speed : null })), { color: 'var(--s1)', label: 'Pace', fmt: v => E.fmtPace(v), invert: true, clip: true })
+      : miniChart(ser.map(p => ({ x: p.t, y: p.speed != null ? p.speed * 3.6 : null })), { color: 'var(--s1)', label: 'Tempo', fmt: v => fmtNum(v, 0), clip: true });
+    const alt = miniChart(ser.map(p => ({ x: p.t, y: p.alt })), { color: 'var(--ink-2)', label: 'Höhe', fmt: v => Math.round(v) + ' m', area: true, h: 110 });
+    const pw = miniChart(ser.map(p => ({ x: p.t, y: p.pw })), { color: 'var(--warn)', label: 'Leistung', fmt: v => Math.round(v) + ' W', clip: true, h: 120 });
+    const sec = (t, inner) => inner ? `<div class="stack" style="gap:4px"><span class="eyebrow">${t}</span>${inner}</div>` : '';
+    body += sec('Puls (bpm)', hr) + sec(run ? 'Pace (/km)' : 'Tempo (km/h)', pc) + sec('Höhe', alt) + sec('Leistung', pw);
+    const sp = D.splits || [];
+    if (sp.length) {
+      const fastest = Math.min(...sp.filter(x => !x.partial).map(x => x.duration / (x.distance / 1000)));
+      body += sec('Splits pro km', `<div class="tbl-wrap"><table><thead><tr><th>km</th><th class="num">Zeit</th><th class="num">Pace</th><th class="num">Ø HF</th><th class="num">Höhe</th></tr></thead><tbody>
+        ${sp.map(x => { const pk = x.duration / (x.distance / 1000); return `<tr><td class="mono">${x.partial ? fmtNum(x.km, 2) : x.km}</td><td class="num mono">${E.fmtTime(x.duration)}</td><td class="num mono" ${pk === fastest ? 'style="color:var(--good);font-weight:600"' : ''}>${E.fmtPace(pk)}</td><td class="num mono">${x.hr || '–'}</td><td class="num mono">${x.elev == null ? '–' : (x.elev > 0 ? '+' : '') + Math.round(x.elev) + ' m'}</td></tr>`; }).join('')}
+        </tbody></table></div>`);
+    }
+    const lp = D.laps || [];
+    if (lp.length > 1) {
+      const IN = { warmup: 'Einlaufen', cooldown: 'Auslaufen', active: 'Belastung', rest: 'Pause', recovery: 'Erholung', interval: 'Belastung' };
+      body += sec('Runden (Uhr)', `<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Typ</th><th class="num">Strecke</th><th class="num">Zeit</th><th class="num">${run ? 'Pace' : 'km/h'}</th><th class="num">Ø HF</th><th class="num">Max HF</th><th class="num">Kadenz</th>${lp.some(l => l.power) ? '<th class="num">Watt</th>' : ''}</tr></thead><tbody>
+        ${lp.map(l => `<tr><td class="mono">${l.index + 1}</td><td class="small">${esc(IN[l.intensity] || l.intensity || '')}</td><td class="num mono">${l.distance ? (l.distance >= 1000 ? fmtNum(l.distance / 1000, 2) + ' km' : Math.round(l.distance) + ' m') : '–'}</td><td class="num mono">${E.fmtTime(l.duration)}</td><td class="num mono">${l.distance && l.duration ? (run ? E.fmtPace(l.duration / (l.distance / 1000)) : fmtNum(l.distance / l.duration * 3.6, 1)) : '–'}</td><td class="num mono">${l.hr || '–'}</td><td class="num mono">${l.maxHr || '–'}</td><td class="num mono">${l.cadence ? Math.round(l.cadence) : '–'}</td>${lp.some(x => x.power) ? `<td class="num mono">${l.power ? Math.round(l.power) : '–'}</td>` : ''}</tr>`).join('')}
+        </tbody></table></div>`);
+    }
+    if (s.device_product) body += `<p class="small muted">Gerät: ${esc(s.device_product)}${s.garmin_activity_id ? ` · <a href="https://connect.garmin.com/modern/activity/${s.garmin_activity_id}" target="_blank" rel="noopener">in Garmin Connect öffnen</a>` : ''}</p>`;
+  }
+  const title = s.name || a.name || SPORT_DE[a.sport] || 'Aktivität';
+  host.innerHTML = `<div class="sheet-bg" data-act="close-act"><div class="sheet act-sheet" role="dialog" aria-modal="true" aria-label="Aktivität">
+    <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">${esc(fmtDate(ACT.date || a.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${s.start_time_local ? ' · ' + esc(String(s.start_time_local).slice(11, 16)) + ' Uhr' : ''}</span><button class="btn ghost" data-act="close-act-btn" aria-label="Schließen">✕</button></div>
+    <h2>${esc(title)}</h2>
+    <div class="metrics">${vals}</div>
+    ${body}
+  </div></div>`;
+}
+
+function wizardHtml() {
+  const err = wizardValid();
+  const preview = '';
+  const opt = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`;
+  const pred = S.derived.perf ? E.predictRace(goalFromWizard().distance, S.derived.perf, S.derived.metrics.kmWeekAvg4, S.derived.efforts) : null;
+  return `<section class="card stack" style="gap:16px"><div><span class="eyebrow">Neuer Trainingsplan</span><h2>Ziel festlegen</h2></div>
+    <div class="fgrid">
+      <label class="f">Distanz<select id="w-dist" data-w="dist">${opt('5k', '5 km', W.dist)}${opt('10k', '10 km', W.dist)}${opt('hm', 'Halbmarathon', W.dist)}${opt('m', 'Marathon', W.dist)}${opt('custom', 'Andere …', W.dist)}</select></label>
+      ${W.dist === 'custom' ? `<label class="f">Distanz in km<input type="text" inputmode="decimal" id="w-km" data-w="customKm" value="${esc(W.customKm)}"></label>` : ''}
+      <label class="f">Wettkampfdatum<input type="date" id="w-date" data-w="date" value="${esc(W.date)}"></label>
+      <label class="f">Zielzeit (optional)<input type="text" id="w-target" data-w="target" placeholder="${pred ? 'Prognose ' + E.fmtTime(pred) : 'z. B. 45:00'}" value="${esc(W.target)}"></label>
+      <label class="f">Planstart<input type="date" id="w-start" data-w="start" value="${esc(W.start)}"></label>
+      <label class="f">Name (optional)<input type="text" id="w-name" data-w="name" placeholder="z. B. Nikolauslauf" value="${esc(W.name)}"></label>
+    </div>
+    ${W.target.trim() ? `<p class="small muted">Mit Zielzeit richtet sich der Plan nach dem Ziel${pred ? ` (Prognose heute ${E.fmtTime(pred)})` : ''}. Ohne Zielzeit wählst du einen Modus.</p>` : `<div class="stack" style="gap:6px"><span class="f" style="font-size:.85rem;color:var(--ink-2);font-weight:500">Modus</span>
+      <div class="seg" role="group" aria-label="Modus">${Object.entries(MODE_INFO).map(([k, v]) => `<button type="button" data-act="w-mode" data-mode="${k}" aria-pressed="${W.mode === k}">${v[0]}</button>`).join('')}</div>
+      <span class="small muted">${esc(MODE_INFO[W.mode][1])}</span></div>`}
+    <div class="fgrid">
+      <label class="f">Lauftage pro Woche (optional)<select id="p-days" data-p="daysPerWeek">${opt('', 'Automatisch', S.profile.daysPerWeek || '')}${[3, 4, 5, 6, 7].map(n => opt(n, n + ' Tage', S.profile.daysPerWeek)).join('')}</select></label>
+      <label class="f">Langer Lauf am<select id="p-long" data-p="longRunDay">${DOW_LONG.map((d, i) => opt(i, d, S.profile.longRunDay)).join('')}</select></label>
+    </div>
+    <div class="stack" style="gap:6px"><div class="row" style="justify-content:space-between"><span class="f" style="font-size:.85rem;color:var(--ink-2);font-weight:500">Zeit pro Wochentag (optional)</span>${Array.isArray(S.profile.availability) ? '<button class="btn ghost small" data-act="avail-reset">Zurücksetzen</button>' : ''}</div>
+      <div class="avail">${DOW_LONG.map((d, i) => { const cur = Array.isArray(S.profile.availability) ? S.profile.availability[i] : null; return `<div class="av-row"><span>${d}</span><div class="seg">${['none', 'little', 'much'].map(v => `<button type="button" data-act="avail" data-dow="${i}" data-v="${v}" aria-pressed="${cur === v}">${AV_LABEL[v]}</button>`).join('')}</div></div>`; }).join('')}</div>
+      <span class="small muted">Keine = kein Lauf · Wenig = bis ca. 45 min · Viel = lange Einheiten möglich. Nicht gesetzt = flexibel.</span></div>
+    <label class="f">Wünsche (optional)<textarea id="w-wish" data-w="wish" placeholder="z. B. Intervalle lieber auf der Bahn, 20.–27.11. Urlaub ohne Laufen, mittwochs Lauftreff">${esc(W.wish)}</textarea></label>
+    ${CAP.sample ? '' : '<p class="small muted">Keine KI verbunden – Pläne werden von der KI erstellt.</p>'}
+    ${err ? `<p class="note warn">${esc(err)}</p>` : preview}
+    <div class="row">
+      <button class="btn primary" data-act="make-plan-ai" ${err || !CAP.sample || S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '<span class="spin"></span> KI plant …' : 'Plan erstellen'}</button>
+      ${S.aiBusy ? '<button class="btn ghost" data-act="ai-stop">Stopp</button>' : ''}
+      <span class="small muted" id="ai-progress"></span>
+    </div>
+  </section>`;
+}
+
+function engineCtx(goal) {
+  return { goal, profile: S.profile, analysis: S.derived.analysis, zones: S.derived.zones, perf: S.derived.perf, efforts: S.derived.efforts, vdot: S.derived.vdot };
+}
+// --- AI plan
+const DSL_SPEC = `Workout-Notation (DSL), Segmente mit ";" getrennt:
+- Schritt: [Label] Dauer Ziel. Label optional: WU (Einlaufen), CD (Auslaufen), REC (Pause), RUN.
+- Dauer: 15min, 90s, 1:30min, 1000m, 5km, lap (bis Lap-Taste).
+- Ziel: Z1–Z6 (individuelle Zonen), RP (Renntempo des Ziels), explizite Pace 4:30-4:40.
+- Wiederholung: 5x(1000m Z5, 2min Z1)  (Komma trennt Schritte innerhalb der Klammer)
+Beispiele: "WU 15min Z2; 4x(8min Z4, 2min Z1); CD 10min Z1" · "RUN 18km Z2; 6km RP" · "RUN 45min Z2; 6x(20s Z6, 40s Z1)"`;
+
+function athleteSummary() {
+  const D = S.derived, a = D.analysis, z = D.zones, m = D.metrics;
+  const zoneTxt = z ? z.zones.map(q => `${q.id} ${q.name}: ${q.paceSlow ? E.fmtPace(q.paceFast) + '–' + E.fmtPace(q.paceSlow) : '>' + E.fmtPace(q.paceFast)}/km${q.hrLow ? `, HF ${q.hrLow}–${q.hrHigh}` : ''}`).join('\n') : 'keine Zonen (keine Leistungsdaten)';
+  return [
+    `Profil: ${S.profile.age ? 'Alter ' + S.profile.age + ', ' : ''}${S.profile.weightKg ? 'Gewicht ' + S.profile.weightKg + ' kg, ' : ''}Max-HF ${S.profile.maxHR || '?'}, Ruhe-HF ${S.profile.restHR || '?'}, Lauftage/Woche ${S.profile.daysPerWeek || 'automatisch'}, Long-Run-Tag ${DOW_LONG[S.profile.longRunDay]}`,
+    `Fitness: CTL ${fmtNum(m.ctl)}, ATL ${fmtNum(m.atl)}, TSB ${fmtNum(m.tsb)}, ACWR ${m.acwr == null ? '–' : fmtNum(m.acwr, 2)}, km letzte 7 Tage ${fmtNum(m.km7)}, Ø 4 Wochen ${fmtNum(m.kmWeekAvg4)}, Ø 12 Wochen ${fmtNum(m.kmWeekAvg12)}`,
+    D.perf ? `Leistung: CS ${E.fmtPace(1000 / D.perf.cs)}/km, D' ${fmtNum(D.perf.dPrime)} m, VDOT ${fmtNum(D.vdot, 1)}. Prognosen: ${D.predictions.map(p => E.distLabel(p.distance) + ' ' + E.fmtTime(p.time)).join(', ')}` : 'Leistung: unbekannt',
+    `Zonen:\n${zoneTxt}`,
+    `Wochen-km (älteste zuerst): ${D.weekly.slice(-10).map(w => fmtNum(w.km)).join(', ')}`,
+    `Historie: ${a.lastRace ? `letzter Wettkampf ${E.distLabel(a.lastRace.distance)} am ${a.lastRace.date}${a.lastRace.time ? ' in ' + E.fmtTime(a.lastRace.time) : ''}, vor ${a.daysSinceRace} Tagen, Rest-Regeneration ${a.recoveryRemaining} Tage` : 'kein Wettkampf erkannt'}. ${a.detrained ? 'Trainingspause/Detraining erkannt.' : ''} ${a.recentBlock ? 'Frischer Trainingsblock vorhanden.' : ''}`,
+    `Hinweise der Engine: ${a.notes.map(n => n.text).join(' ')}`
+  ].join('\n');
+}
+
+function compactPlan(plan, onlyFrom) {
+  return plan.weeks.filter(w => !onlyFrom || E.isoDate(E.addDays(w.start, 6)) >= onlyFrom).map(w => `W${w.index} ${w.start} ${w.phaseLabel}${w.down ? ' (Entlastung)' : ''} Ziel ${fmtNum(w.targetKm)} km:\n` + w.days.map(d => `  ${E.DOW_DE[d.dow]}(${d.dow}) ${d.date} [${d.type}] ${d.title} | ${d.dsl}`).join('\n')).join('\n');
+}
+
+let aiCtl = null;
+/** Plan entirely written by the AI: no engine draft, no volume formulas, no rules. Only the workout syntax is checked. */
+async function makePlanAI() {
+  if (!CAP.sample || S.aiBusy) return;
+  const goal = goalFromWizard();
+  const D = S.derived;
+  const startMon = E.addDays(E.parseDate(goal.startDate), -E.dowMon(goal.startDate));
+  const raceMon = E.addDays(E.parseDate(goal.raceDate), -E.dowMon(goal.raceDate));
+  const total = Math.max(1, Math.round(E.daysBetween(startMon, raceMon) / 7) + 1);
+  const cal = Array.from({ length: total }, (_, i) => E.isoDate(E.addDays(startMon, i * 7)));
+  const pred = D.perf ? E.predictRace(goal.distance, D.perf, D.metrics.kmWeekAvg4, D.efforts) : null;
+  const recent = S.activities.filter(a => a.date >= E.isoDate(E.addDays(TODAY, -28))).map(a => `${a.date} ${SPORT_DE[a.sport] || a.sport} ${a.name || ''} · ${fmtNum(a.distance / 1000, 1)} km · ${E.fmtTime(a.duration)}${a.sport === 'run' && a.distance ? ' · ' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km' : ''}${a.hr ? ' · HF ' + Math.round(a.hr) : ''}`).join('\n');
+  const weeks16 = D.weekly.map(w => `${w.week}: ${fmtNum(w.km, 1)} km, ${w.runs} Läufe, längster ${fmtNum(w.longest, 1)} km`).join('\n');
+  const av = Array.isArray(S.profile.availability) ? S.profile.availability.map((v, i) => `${DOW_LONG[i]}: ${AV_LABEL[v] || 'flexibel'}`).join(', ') + ' (Keine = kein Lauf möglich, Wenig = bis ca. 45 min, Viel = lange Einheiten möglich)' : 'nicht angegeben';
+  S.aiBusy = true; render();
+  aiCtl = new AbortController();
+  const prompt = `Erstelle einen vollständigen, individuellen Lauf-Trainingsplan auf Deutsch. Du entscheidest frei über Phasen, Wochenumfänge, Anzahl und Art der Einheiten, Intensitäten und Entlastung – es gibt keine Vorgaben und keinen Entwurf. Richte den Plan konsequent am tatsächlichen Leistungsniveau und Trainingsverlauf des Athleten aus.
+
+ZIEL: ${goal.name}, ${E.distLabel(goal.distance)} am ${goal.raceDate} (${DOW_LONG[E.dowMon(goal.raceDate)]}).
+${goal.targetTime ? `ZIELZEIT: ${E.fmtTime(goal.targetTime)} (${E.fmtPace(goal.targetTime / (goal.distance / 1000))}/km).` : `MODUS: ${MODE_INFO[W.mode][0]} – ${MODE_INFO[W.mode][1]}`}
+${pred ? `PROGNOSE aus aktueller Form: ${E.fmtTime(pred)} (${E.fmtPace(pred / (goal.distance / 1000))}/km).` : ''}
+PLANSTART: ${goal.startDate}. Tage vor dem Planstart weglassen.
+LAUFTAGE PRO WOCHE: ${S.profile.daysPerWeek ? S.profile.daysPerWeek : 'nicht festgelegt – du entscheidest'}.
+BEVORZUGTER TAG FÜR DEN LANGEN LAUF: ${DOW_LONG[S.profile.longRunDay != null ? S.profile.longRunDay : 6]}.
+ZEIT PRO WOCHENTAG: ${av}
+WÜNSCHE DES ATHLETEN (verbindlich, haben Vorrang; in "summary" bestätigen, wie du sie umgesetzt hast): ${W.wish.trim() || 'keine'}
+
+KALENDER (fest, ${total} Wochen, Woche beginnt montags):
+${cal.map((d, i) => `W${i + 1}: ${d}`).join('\n')}
+
+ATHLET:
+${athleteSummary()}
+
+WOCHENUMFÄNGE LETZTE 16 WOCHEN:
+${weeks16}
+
+AKTIVITÄTEN LETZTE 28 TAGE:
+${recent || 'keine'}
+
+${DSL_SPEC}
+Zonen Z1–Z6 sind die individuellen Pace-Zonen oben, RP ist das Renntempo, das du in "rpPace" festlegst.
+
+ANTWORT: ausschließlich JSON, ohne Text davor oder danach:
+{"summary":"3–5 Sätze: Plan-Logik, Umfangsverlauf, wie Wünsche und Zeitfenster umgesetzt sind","rpPace":"m:ss","weeks":[{"index":1,"phase":"recovery|base|build|specific|taper","phaseLabel":"kurzer deutscher Name","targetKm":0,"down":false,"days":[{"dow":0,"type":"easy|long|quality|recovery|race","title":"…","dsl":"…","notes":"1 Satz Zweck/Ausführung"}]}]}
+dow: 0=Mo … 6=So. Nur Lauftage aufführen. Der Wettkampf am ${goal.raceDate} ist eine Einheit mit type "race". Alle ${total} Wochen ausgeben.`;
+  const prog = () => $('#ai-progress');
+  try {
+    const res = await CAP.sample.json(prompt, {
+      mode: 'plan', modelTier: 'default', signal: aiCtl.signal,
+      onText: ({ text }) => { const n = (text.match(/"index"/g) || []).length; const el = prog(); if (el) el.textContent = n ? `schreibt Woche ${n} von ${total} …` : 'denkt nach …'; }
+    });
+    const PH = { recovery: 'Regeneration', base: 'Grundlage', build: 'Aufbau', specific: 'Wettkampfspezifisch', taper: 'Tapering' };
+    let bad = 0;
+    const weeks = cal.map((start, i) => {
+      const aw = (res.weeks || []).find(x => Number(x.index) === i + 1) || {};
+      const days = [];
+      (aw.days || []).forEach(d => {
+        const dow = Number(d.dow);
+        const date = E.isoDate(E.addDays(start, dow));
+        if (!(dow >= 0 && dow <= 6) || date < goal.startDate || days.some(x => x.dow === dow)) return;
+        if (E.validateDsl(d.dsl)) { bad++; return; }
+        days.push({ date, dow, type: TYPES.includes(d.type) ? d.type : 'easy', title: String(d.title || 'Lauf').slice(0, 60), dsl: String(d.dsl), notes: String(d.notes || '').slice(0, 300) });
+      });
+      const phase = PH[aw.phase] ? aw.phase : 'build';
+      return { index: i + 1, start, phase, phaseLabel: String(aw.phaseLabel || PH[phase]).slice(0, 30), targetKm: Number(aw.targetKm) || null, down: !!aw.down, days: days.sort((a, b) => a.dow - b.dow) };
+    });
+    if (!weeks.some(w => w.days.length)) throw { code: 'invalid_json', message: 'leer' };
+    const phases = [];
+    weeks.forEach(w => { const last = phases[phases.length - 1]; if (last && last.id === w.phase && last.name === w.phaseLabel) last.weeks++; else phases.push({ id: w.phase, name: w.phaseLabel, weeks: 1 }); });
+    const rpIn = E.parseTime(String(res.rpPace || ''));
+    const rpPace = rpIn > 120 && rpIn < 900 ? rpIn : goal.targetTime ? goal.targetTime / (goal.distance / 1000) : pred ? pred / (goal.distance / 1000) : 360;
+    const plan = {
+      id: 'p' + Date.now().toString(36), createdAt: new Date().toISOString(), source: 'ai',
+      goal: Object.assign({}, goal), rpPace, predicted: pred,
+      mode: goal.targetTime ? null : W.mode, modeLabel: goal.targetTime ? 'Zielzeit' : MODE_INFO[W.mode][0],
+      aiSummary: String(res.summary || '').slice(0, 1200),
+      skeleton: { phases, reasons: [String(res.summary || '')], startMon: cal[0], total },
+      volume: { startKm: 0, peakKm: 0 }, weeks
+    };
+    E.annotatePlan(plan, zonesNow());
+    const kms = weeks.map(w => w.estKm || 0);
+    plan.volume = { startKm: kms.find(k => k > 0) || 0, peakKm: Math.max(...kms) };
+    S.plan = plan; W.confirmNew = false;
+    save(['plan', 'profile']);
+    toast(bad ? `Plan erstellt · ${bad} Einheit(en) mit ungültiger Notation verworfen` : 'Plan erstellt');
+  } catch (e) {
+    if (e && e.code !== 'cancelled') toast(sampleErrText(e));
+  } finally { S.aiBusy = false; render(); }
+}
+
+function sampleErrText(e) {
+  const c = e && e.code;
+  return c === 'not_granted' || c === 'sampling_disabled' ? 'KI ist für diese Seite nicht freigegeben.' : c === 'rate_limited' ? 'KI-Limit erreicht. Bitte später erneut versuchen.' : c === 'invalid_json' ? 'Die KI-Antwort war kein gültiger Plan. Bitte erneut versuchen.' : c === 'session_expired' ? 'Bitte bei Claude neu anmelden.' : 'KI gerade nicht erreichbar. Bitte erneut versuchen.';
+}
+
+const TYPES = ['easy', 'long', 'quality', 'recovery', 'race'];
+// ------------------------------------------------------------ day sheet
+let SHEET = null;
+function openDay(date) {
+  const hit = E.planDayByDate(S.plan, date);
+  if (!hit) return;
+  SHEET = { date, title: hit.day.title, dsl: hit.day.dsl, notes: hit.day.notes || '', type: hit.day.type, moveTo: '', confirmDel: false };
+  renderSheet();
+}
+function renderSheet() {
+  const ov = $('#overlay');
+  if (!SHEET) { ov.innerHTML = ''; return; }
+  const hit = E.planDayByDate(S.plan, SHEET.date);
+  if (!hit) { SHEET = null; ov.innerHTML = ''; return; }
+  const d = hit.day, err = E.validateDsl(SHEET.dsl);
+  const est = err ? null : E.estimateWorkout(SHEET.dsl, zonesNow(), S.plan.rpPace);
+  const done = doneFor(SHEET.date);
+  ov.innerHTML = `<div class="sheet-bg" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true" aria-label="Einheit">
+    <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">${esc(fmtDate(SHEET.date, { weekday: 'long', day: 'numeric', month: 'long' }))} · Woche ${hit.week.index} · ${esc(hit.week.phaseLabel)}</span><button class="btn ghost" data-act="close-sheet-btn" aria-label="Schließen">✕</button></div>
+    <h2>${esc(d.title)}</h2>
+    <div class="row small"><span class="mono">≈ ${est ? fmtNum(est.distanceM / 1000, 1) : '–'} km</span><span class="mono">≈ ${est ? Math.round(est.durationSec / 60) : '–'} min</span><span class="mono">Belastung ${est ? Math.round(est.load) : '–'}</span></div>
+    ${err ? `<p class="note warn">${esc(err)}</p>` : stepsHtml(SHEET.dsl, S.plan.rpPace)}
+    ${d.notes ? `<p class="ink2">${esc(d.notes)}</p>` : ''}
+    ${done.length ? `<p class="note info">Gelaufen: ${done.map(a => `${esc(a.name || 'Lauf')} ${fmtNum(a.distance / 1000, 1)} km in ${E.fmtTime(a.duration)} (${E.fmtPace(a.duration / (a.distance / 1000))}/km)`).join(', ')}</p>` : ''}
+    <div class="row"><button class="btn primary" data-act="export-day" ${CAP.downloads && !err ? '' : 'disabled'}>Export (FIT)</button></div>
+    <details id="s-edit" ${SHEET.editOpen ? 'open' : ''}><summary>Einheit bearbeiten</summary><div class="stack" style="margin-top:10px">
+      <label class="f">Titel<input type="text" id="s-title" data-s="title" value="${esc(SHEET.title)}"></label>
+      <label class="f">Typ<select id="s-type" data-s="type">${TYPES.map(t => `<option value="${t}" ${SHEET.type === t ? 'selected' : ''}>${{ easy: 'Locker', long: 'Langer Lauf', quality: 'Qualität', recovery: 'Regeneration', race: 'Wettkampf' }[t]}</option>`).join('')}</select></label>
+      <label class="f">Workout (Notation)<textarea id="s-dsl" data-s="dsl" class="mono" spellcheck="false">${esc(SHEET.dsl)}</textarea></label>
+      <label class="f">Notiz<textarea id="s-notes" data-s="notes">${esc(SHEET.notes)}</textarea></label>
+      <div class="row"><button class="btn dark" data-act="save-day" ${err ? 'disabled' : ''}>Speichern</button></div>
+      <div class="row"><label class="f" style="flex:1">Verschieben auf<input type="date" id="s-move" data-s="moveTo" value="${esc(SHEET.moveTo)}"></label><button class="btn" data-act="move-day" ${SHEET.moveTo ? '' : 'disabled'} style="align-self:end">Verschieben</button></div>
+      <div class="row">${SHEET.confirmDel ? `<button class="btn danger" data-act="del-day-yes">Wirklich zum Ruhetag machen</button><button class="btn ghost" data-act="del-day-no">Abbrechen</button>` : `<button class="btn danger" data-act="del-day">Zum Ruhetag machen</button>`}</div>
+    </div></details>
+  </div></div>`;
+}
+
+// plan mutations (also used by the coach tools)
+function findWeekForDate(date) { return S.plan && S.plan.weeks.find(w => date >= w.start && date <= E.isoDate(E.addDays(w.start, 6))); }
+function setWorkout(date, fields) {
+  const w = findWeekForDate(date); if (!w) throw new Error('Datum liegt außerhalb des Plans');
+  if (fields.dsl != null) { const e = E.validateDsl(fields.dsl); if (e) throw new Error('Ungültige Notation: ' + e); }
+  let d = w.days.find(x => x.date === date);
+  if (!d) { d = { date, dow: E.dowMon(date), type: 'easy', title: 'Lauf', dsl: 'RUN 40min Z2', notes: '' }; w.days.push(d); w.days.sort((a, b) => a.dow - b.dow); }
+  ['title', 'dsl', 'notes', 'type'].forEach(k => { if (fields[k] != null) d[k] = k === 'type' && !TYPES.includes(fields[k]) ? d[k] : String(fields[k]); });
+  E.annotatePlan(S.plan, zonesNow());
+  return d;
+}
+function removeWorkout(date) {
+  const w = findWeekForDate(date); if (!w) throw new Error('Datum liegt außerhalb des Plans');
+  const before = w.days.length; w.days = w.days.filter(x => x.date !== date);
+  if (w.days.length === before) throw new Error('An diesem Tag ist keine Einheit geplant');
+  E.annotatePlan(S.plan, zonesNow());
+}
+function moveWorkout(from, to) {
+  const wf = findWeekForDate(from), wt = findWeekForDate(to);
+  if (!wf || !wt) throw new Error('Datum liegt außerhalb des Plans');
+  const d = wf.days.find(x => x.date === from); if (!d) throw new Error('An diesem Tag ist keine Einheit geplant');
+  const other = wt.days.find(x => x.date === to);
+  wf.days = wf.days.filter(x => x !== d);
+  if (other) { wt.days = wt.days.filter(x => x !== other); other.date = from; other.dow = E.dowMon(from); wf.days.push(other); }
+  d.date = to; d.dow = E.dowMon(to); wt.days.push(d);
+  [wf, wt].forEach(w => w.days.sort((a, b) => a.dow - b.dow));
+  E.annotatePlan(S.plan, zonesNow());
+  return other ? 'getauscht' : 'verschoben';
+}
+
+// ------------------------------------------------------------ export
+async function offer(filename, bytes) {
+  if (!CAP.downloads) { toast('Download ist in dieser Ansicht nicht verfügbar.'); return; }
+  try { await CAP.downloads.save({ filename, data: new Blob([bytes], { type: 'application/zip' }) }); toast('Gespeichert: ' + filename); }
+  catch (e) { if (e && e.code !== 'declined') toast(e && e.code === 'rate_limited' ? 'Ein Download-Dialog ist schon offen.' : 'Download nicht möglich.'); }
+}
+function exportDays(filter, name) {
+  const z = zonesNow(); if (!z) { toast('Ohne Zonen kein Export möglich. Trage eine Bestleistung ein.'); return; }
+  offer(name, E.exportBundle(S.plan, z, filter));
+}
+// ------------------------------------------------------------ check-in
+let CK = null;
+function openCheckin() {
+  const t = latestCheckin();
+  CK = t && t.date === TODAY ? Object.assign({}, t) : { date: TODAY, sleep: 3, fatigue: 3, soreness: 2, stress: 2, motivation: 4, pain: false, rhr: '', note: '' };
+  renderCheckin();
+}
+function renderCheckin() {
+  const ov = $('#overlay');
+  if (!CK) { ov.innerHTML = ''; return; }
+  const sl = (k, label, lo, hi) => `<div class="slider"><div class="lab"><span>${label}</span><b class="num" id="ckv-${k}">${CK[k]}</b></div><input type="range" min="1" max="5" step="1" id="ck-${k}" data-ck="${k}" value="${CK[k]}" aria-label="${label}"><div class="lab small muted"><span>${lo}</span><span>${hi}</span></div></div>`;
+  ov.innerHTML = `<div class="sheet-bg" data-act="close-ck"><div class="sheet" role="dialog" aria-modal="true" aria-label="Check-in">
+    <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">Check-in · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</span><button class="btn ghost" data-act="close-ck-btn" aria-label="Schließen">✕</button></div>
+    <h2>Wie geht's dir heute?</h2>
+    <div class="sliders">${sl('sleep', 'Schlaf', 'schlecht', 'sehr gut')}${sl('fatigue', 'Müdigkeit', 'frisch', 'platt')}${sl('soreness', 'Muskelkater / Beine', 'locker', 'schwer')}${sl('stress', 'Stress', 'entspannt', 'hoch')}${sl('motivation', 'Motivation', 'keine', 'hoch')}</div>
+    <div class="fgrid"><label class="f">Ruhepuls (optional)<input type="number" id="ck-rhr" data-ck="rhr" value="${esc(CK.rhr)}" inputmode="numeric"></label>
+    <label class="f" style="align-content:end"><span class="row" style="gap:8px"><input type="checkbox" id="ck-pain" data-ck="pain" ${CK.pain ? 'checked' : ''}> Schmerzen / Verletzungsgefühl</span></label></div>
+    <label class="f">Notiz<textarea id="ck-note" data-ck="note" placeholder="z. B. Wade links zieht seit gestern, oder: Dienstag keine Zeit">${esc(CK.note)}</textarea></label>
+    <div class="row"><button class="btn dark" data-act="save-ck">Speichern</button>${CAP.sample ? '<button class="btn primary" data-act="save-ck-coach">Speichern &amp; mit Coach besprechen</button>' : ''}</div>
+  </div></div>`;
+}
+function saveCheckin() {
+  const c = Object.assign({}, CK, { rhr: CK.rhr ? Number(CK.rhr) : null });
+  S.checkins = S.checkins.filter(x => x.date !== TODAY).concat([c]);
+  CK = null; renderCheckin(); save('checkins');
+  return c;
+}
+
+// ------------------------------------------------------------ view: Coach
+function mdLite(t) {
+  const lines = esc(t).split(/\n/);
+  let html = '', inList = false;
+  lines.forEach(l => {
+    const li = /^\s*[-*•]\s+(.*)/.exec(l);
+    if (li) { if (!inList) { html += '<ul>'; inList = true; } html += `<li>${li[1]}</li>`; return; }
+    if (inList) { html += '</ul>'; inList = false; }
+    if (l.trim()) html += `<p>${l}</p>`;
+  });
+  if (inList) html += '</ul>';
+  return html.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+function viewCoach() {
+  const ck = latestCheckin();
+  const rd = ck && ck.date === TODAY ? E.readiness(ck, S.derived.metrics, S.profile.restHR) : null;
+  const msgs = S.chat.map(m => `<div class="msg ${m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : 'ai'}">${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : mdLite(m.content)}</div>`).join('');
+  return `<section class="chat">
+    <div class="card"><div class="card-h" style="margin-bottom:8px"><div class="stack" style="gap:2px"><span class="eyebrow">KI-Coach</span><h2>Check-in &amp; Plananpassung</h2></div>
+      <div class="row">${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">Tagesform ${rd.score}</span>` : ''}<button class="btn" data-act="checkin">${rd ? 'Check-in ändern' : 'Check-in'}</button>${S.chat.length ? '<button class="btn ghost" data-act="clear-chat">Verlauf leeren</button>' : ''}</div></div>
+      ${CAP.sample ? '' : '<div class="row" style="margin-top:4px"><span class="pill warn">Keine KI verbunden</span><button class="btn" data-act="goto" data-tab="daten">KI verbinden</button></div>'}
+    </div>
+    <div class="msgs" id="msgs">${msgs || `<div class="msg sys">Noch keine Nachrichten. Starte mit einem Check-in oder einer Frage.</div>`}${S.coachBusy ? '<div class="msg ai" id="ai-live"><span class="spin"></span> denkt nach …</div>' : ''}
+      ${S.planUndo && !S.coachBusy ? `<div class="msg sys"><button class="btn" data-act="undo-plan">Planänderungen des Coaches rückgängig machen</button></div>` : ''}</div>
+    <div class="stack">
+      <div class="composer"><textarea id="c-input" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
+      ${S.coachBusy ? '<button class="btn" data-act="coach-stop">Stopp</button>' : `<button class="btn primary" data-act="coach-send" ${CAP.sample ? '' : 'disabled'}>Senden</button>`}</div>
+    </div></section>`;
+}
+
+function coachContext() {
+  const upcoming = S.plan ? S.plan.weeks.flatMap(w => w.days.map(d => Object.assign({ phase: w.phaseLabel, week: w.index }, d))).filter(d => d.date >= E.isoDate(E.addDays(TODAY, -7)) && d.date <= E.isoDate(E.addDays(TODAY, 14))) : [];
+  const recent = S.activities.filter(a => a.date >= E.isoDate(E.addDays(TODAY, -10))).map(a => `${a.date} ${a.sport} ${a.name || ''} ${fmtNum(a.distance / 1000, 1)} km ${E.fmtTime(a.duration)}${a.distance ? ' (' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km)' : ''}${a.hr ? ' HF ' + Math.round(a.hr) : ''}`).join('\n');
+  const cks = S.checkins.slice(-4).map(c => { const r = E.readiness(c, S.derived.metrics, S.profile.restHR); return `${c.date}: Schlaf ${c.sleep}/5, Müdigkeit ${c.fatigue}/5, Beine ${c.soreness}/5, Stress ${c.stress}/5, Motivation ${c.motivation}/5${c.pain ? ', SCHMERZEN' : ''}${c.rhr ? ', RHF ' + c.rhr : ''}${c.note ? ', Notiz: ' + c.note : ''} → Tagesform ${r.score}`; }).join('\n');
+  return `Du bist der KI-Laufcoach in der App „Laufwerk“. Antworte auf Deutsch in der Du-Form, knapp und konkret (meist unter 150 Wörtern), ohne Floskeln. Stütze dich auf Trainingswissenschaft (Belastung/Erholung, Superkompensation, Intensitätsverteilung, ACWR, Regeneration nach Wettkämpfen).
+Sicherheit: Bei Schmerzen, die beim Laufen schlimmer werden, Fieber, Brustschmerz, Schwindel: kein Training und ärztliche Abklärung empfehlen. Keine Diagnosen stellen.
+Planänderungen: ${S.plan && CAP.tools ? 'Nutze die Tools. Kleine, eindeutige Anpassungen (z. B. heute locker statt Intervalle wegen schlechter Tagesform, eine Einheit tauschen, weil der Athlet keine Zeit hat) setzt du direkt um und nennst sie. Größere Umbauten (mehrere Wochen) schlägst du erst vor und setzt sie nach Zustimmung um. Der Athlet kann alles rückgängig machen.' : 'Du kannst den Plan nicht direkt ändern. Beschreibe konkrete Änderungen mit Datum und Workout-Notation, der Athlet übernimmt sie.'}
+
+Heute: ${DOW_LONG[E.dowMon(TODAY)]}, ${TODAY}.
+
+ATHLET
+${athleteSummary()}
+
+${S.plan ? `PLAN: ${S.plan.goal.name}, ${E.distLabel(S.plan.goal.distance)} am ${S.plan.goal.raceDate}, Renntempo ${E.fmtPace(S.plan.rpPace)}/km. Phasen: ${S.plan.skeleton.phases.map(p => p.name + ' ' + p.weeks).join(', ')}.
+Einheiten (letzte 7 bis nächste 14 Tage):
+${upcoming.map(d => `${d.date} (${E.DOW_DE[d.dow]}, W${d.week} ${d.phase}) [${d.type}] ${d.title} | ${d.dsl} | ≈${d.estKm} km`).join('\n') || 'keine'}` : 'PLAN: noch keiner erstellt. Verweise für einen neuen Plan auf den Planer (Tab „Plan“).'}
+
+AKTIVITÄTEN letzte 10 Tage:
+${recent || 'keine'}
+
+CHECK-INS:
+${cks || 'keine'}
+
+${DSL_SPEC}`;
+}
+
+let coachCtl = null;
+function coachTools(markChanged) {
+  const guard = fn => async input => { markChanged(); const r = fn(input); save('plan'); return r; };
+  return [
+    { name: 'get_workouts', description: 'Liefert geplante Einheiten zwischen zwei Daten (YYYY-MM-DD, inklusive). Für Tage außerhalb der Übersicht im Kontext.', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
+      execute: i => S.plan.weeks.flatMap(w => w.days).filter(d => d.date >= String(i.from) && d.date <= String(i.to)).map(d => ({ date: d.date, type: d.type, title: d.title, dsl: d.dsl, km: d.estKm })) },
+    { name: 'set_workout', description: 'Legt die Einheit an einem Datum an oder ersetzt sie. Felder: date, title, dsl (Workout-Notation), type (easy|long|quality|recovery|race), notes. Gibt die gespeicherte Einheit zurück.', inputSchema: { type: 'object', properties: { date: { type: 'string' }, title: { type: 'string' }, dsl: { type: 'string' }, type: { type: 'string' }, notes: { type: 'string' } }, required: ['date'] },
+      execute: guard(i => { const d = setWorkout(String(i.date), i); return { ok: true, date: d.date, title: d.title, dsl: d.dsl, km: d.estKm }; }) },
+    { name: 'remove_workout', description: 'Streicht die Einheit an einem Datum (wird Ruhetag).', inputSchema: { type: 'object', properties: { date: { type: 'string' } }, required: ['date'] },
+      execute: guard(i => { removeWorkout(String(i.date)); return { ok: true }; }) },
+    { name: 'move_workout', description: 'Verschiebt eine Einheit auf ein anderes Datum. Liegt dort schon eine, werden beide getauscht.', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
+      execute: guard(i => ({ ok: true, result: moveWorkout(String(i.from), String(i.to)) })) }
+  ];
+}
+
+async function coachSend(text) {
+  text = String(text || '').trim();
+  if (!text || !CAP.sample || S.coachBusy) return;
+  S.chat.push({ role: 'user', content: text, t: Date.now() });
+  S.coachBusy = true; S.planUndo = null;
+  render(); scrollChat();
+  coachCtl = new AbortController();
+  const history = S.chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12).map(m => ({ role: m.role, content: m.content }));
+  while (history.length && history[0].role !== 'user') history.shift();
+  // the local server adds system prompt + RAG context; without a server it is sent inline
+  const turns = srv() ? history : [{ role: 'user', content: coachContext() }].concat(history);
+  let snapshot = null;
+  const mark = () => { if (!snapshot) snapshot = JSON.stringify(S.plan); };
+  const opts = { mode: 'coach', signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'); if (el) { el.innerHTML = mdLite(t); scrollChat(); } } };
+  if (S.plan && CAP.tools) { opts.tools = coachTools(mark); }
+  try {
+    const res = await CAP.sample(turns, opts);
+    S.chat.push({ role: 'assistant', content: res.text, t: Date.now(), sources: res.sources || null });
+  } catch (e) {
+    if (e && e.text) S.chat.push({ role: 'assistant', content: e.text + (e.code === 'cancelled' ? '\n\n(gestoppt)' : '\n\n(unterbrochen)'), t: Date.now() });
+    else if (!e || e.code !== 'cancelled') S.chat.push({ role: 'sys', content: sampleErrText(e), t: Date.now() });
+  } finally {
+    S.coachBusy = false;
+    if (snapshot) { S.planUndo = snapshot; toast('Coach hat den Plan angepasst'); }
+    save('chat'); render(); scrollChat();
+  }
+}
+function scrollChat() { const el = $('#c-input'); if (el && S.tab === 'coach') el.scrollIntoView({ block: 'end', behavior: 'smooth' }); }
+
+// ------------------------------------------------------------ view: Daten
+const EF = { dist: '5k', km: '', time: '', date: TODAY };
+const HI = { kind: 'race', dist: 'm', km: '', time: '', date: TODAY };
+let confirmWipe = false;
+function viewDaten() {
+  const p = S.profile, acts = S.activities.slice().reverse();
+  const runs = S.activities.filter(a => a.sport === 'run');
+  const paceVal = v => v ? E.fmtPace(v) : '';
+  const opt = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`;
+  const distOpts = cur => `${opt('5k', '5 km', cur)}${opt('10k', '10 km', cur)}${opt('hm', 'Halbmarathon', cur)}${opt('m', 'Marathon', cur)}${opt('custom', 'Andere', cur)}`;
+  const measuredMax = S.activities.reduce((mx, a) => a.maxHr > mx ? a.maxHr : mx, 0);
+  const ageMax = p.age ? Math.round(208 - 0.7 * p.age) : null;
+  const bmi = p.heightCm && p.weightKg ? p.weightKg / Math.pow(p.heightCm / 100, 2) : null;
+  return `<section class="card stack" style="gap:12px"><div><span class="eyebrow">Einstellungen</span><h2>Nutzerprofil</h2></div>
+    <div class="fgrid">
+      <label class="f">Name<input type="text" id="p-name" data-p="name" data-text="1" value="${esc(p.name || '')}" autocomplete="off"></label>
+      <label class="f">Alter (Jahre)<input type="number" id="p-age" data-p="age" value="${p.age || ''}" min="10" max="99" inputmode="numeric"></label>
+      <label class="f">Größe (cm)<input type="number" id="p-height" data-p="heightCm" value="${p.heightCm || ''}" min="120" max="230" inputmode="numeric"></label>
+      <label class="f">Gewicht (kg)<input type="number" id="p-weight" data-p="weightKg" value="${p.weightKg || ''}" min="30" max="200" step="0.1" inputmode="decimal"></label>
+      <label class="f">Max-HF<input type="number" id="p-max" data-p="maxHR" value="${p.maxHR || ''}" placeholder="${measuredMax || ageMax || ''}" inputmode="numeric"></label>
+      <label class="f">Ruhe-HF<input type="number" id="p-rest" data-p="restHR" value="${p.restHR || ''}" inputmode="numeric"></label>
+    </div>
+    <div class="small muted stack" style="gap:2px">
+      ${measuredMax ? `<span>Höchste gemessene HF in deinen Aktivitäten: <b class="mono">${measuredMax}</b> (gemessen; die echte Max-HF kann höher liegen).</span>` : ''}
+      ${ageMax ? `<span>Altersformel (Tanaka): <b class="mono">${ageMax}</b> (geschätzt, Streuung ±10 Schläge).</span>` : ''}
+      ${bmi ? `<span>BMI: <b class="mono">${fmtNum(bmi, 1)}</b> (berechnet).</span>` : ''}
+      <span>Ruhepuls und Gewicht liefert die Garmin-Anbindung nicht – bitte selbst eintragen.</span>
+    </div>
+  </section>
+
+  ${connectionsHtml()}
+  <section class="card stack" style="gap:14px"><h3>Dateien importieren</h3>
+    <label class="drop" id="drop" for="imp-file"><b>Dateien hierher ziehen oder auswählen</b><span class="small muted">.csv (Strava, Garmin) · .fit · .gpx</span><input type="file" id="imp-file" multiple accept=".csv,.fit,.gpx,text/csv" hidden><span class="btn dark">Dateien wählen</span></label>
+    ${S.activities.length ? `<p class="small muted">${S.activities.length} Aktivitäten · ${runs.length} Läufe</p>` : ''}
+  </section>
+
+  <div class="grid g2">
+  <section class="card stack" style="gap:12px"><div><span class="eyebrow">Physiologie</span><h3>Schwellen</h3></div>
+    <p class="small muted">Leer lassen = Schätzung aus deinen Läufen (grau). Nur eintragen, wenn du Labor- oder Feldtestwerte hast.</p>
+    <div class="fgrid">
+      <label class="f">LTHR (Schwellen-HF)<input type="number" id="p-lthr" data-p="lthr" value="${p.lthr || ''}" placeholder="${S.derived.zones && S.derived.zones.anchors.lthr ? S.derived.zones.anchors.lthr : ''}" inputmode="numeric"></label>
+      <label class="f">LT1-Pace<input type="text" id="p-lt1" data-p="lt1Pace" data-pace="1" value="${paceVal(p.lt1Pace)}" placeholder="${S.derived.zones ? E.fmtPace(S.derived.zones.anchors.lt1Pace) : 'm:ss'}"></label>
+      <label class="f">LT2-Pace<input type="text" id="p-lt2" data-p="lt2Pace" data-pace="1" value="${paceVal(p.lt2Pace)}" placeholder="${S.derived.zones ? E.fmtPace(S.derived.zones.anchors.lt2Pace) : 'm:ss'}"></label>
+      <label class="f">Typischer Wochenumfang km<input type="number" id="p-wk" data-p="weeklyKm" value="${p.weeklyKm || ''}" placeholder="${fmtNum(S.derived.metrics.kmWeekAvg12)}" inputmode="numeric"></label>
+    </div>
+  </section>
+
+  <section class="card stack" style="gap:12px"><div><span class="eyebrow">Leistungsdiagnostik</span><h3>Bestleistungen</h3></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Datum</th><th>Strecke</th><th class="num">Zeit</th><th>Quelle</th><th></th></tr></thead><tbody>
+    ${S.derived.efforts.map((e, i) => `<tr><td class="mono">${esc(e.date || '–')}</td><td>${esc(E.distLabel(e.distance))}</td><td class="num mono">${E.fmtTime(e.time)}</td><td class="small muted">${e.source === 'activity' ? 'automatisch' : 'manuell'}</td><td>${e.source === 'activity' ? '' : `<button class="btn ghost small" data-act="del-effort" data-i="${i}" aria-label="Löschen">✕</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Noch keine.</td></tr>'}
+    </tbody></table></div>
+    <div class="fgrid">
+      <label class="f">Strecke<select id="ef-dist" data-ef="dist">${distOpts(EF.dist)}</select></label>
+      ${EF.dist === 'custom' ? `<label class="f">km<input type="text" id="ef-km" data-ef="km" value="${esc(EF.km)}"></label>` : ''}
+      <label class="f">Zeit<input type="text" id="ef-time" data-ef="time" placeholder="h:mm:ss / mm:ss" value="${esc(EF.time)}"></label>
+      <label class="f">Datum<input type="date" id="ef-date" data-ef="date" value="${esc(EF.date)}"></label>
+    </div>
+    <div class="row"><button class="btn dark" data-act="add-effort">Bestleistung hinzufügen</button></div>
+  </section>
+  </div>
+
+  <div class="grid g2">
+  <section class="card stack" style="gap:12px"><div><span class="eyebrow">Kontext</span><h3>Vergangene Wettkämpfe &amp; Pläne</h3></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Ende</th><th>Art</th><th>Strecke</th><th class="num">Zeit</th><th></th></tr></thead><tbody>
+    ${(p.history || []).map((h, i) => `<tr><td class="mono">${esc(h.date)}</td><td>${h.kind === 'plan' ? 'Plan beendet' : 'Wettkampf'}</td><td>${esc(E.distLabel(h.distance))}</td><td class="num mono">${h.time ? E.fmtTime(h.time) : '–'}</td><td><button class="btn ghost small" data-act="del-hist" data-i="${i}" aria-label="Löschen">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Keine Einträge.</td></tr>'}
+    </tbody></table></div>
+    <div class="fgrid">
+      <label class="f">Art<select id="hi-kind" data-hi="kind">${opt('race', 'Wettkampf', HI.kind)}${opt('plan', 'Trainingsplan beendet', HI.kind)}</select></label>
+      <label class="f">Strecke / Ziel<select id="hi-dist" data-hi="dist">${distOpts(HI.dist)}</select></label>
+      ${HI.dist === 'custom' ? `<label class="f">km<input type="text" id="hi-km" data-hi="km" value="${esc(HI.km)}"></label>` : ''}
+      <label class="f">Datum<input type="date" id="hi-date" data-hi="date" value="${esc(HI.date)}"></label>
+      <label class="f">Zeit (optional)<input type="text" id="hi-time" data-hi="time" value="${esc(HI.time)}" placeholder="h:mm:ss"></label>
+    </div>
+    <div class="row"><button class="btn dark" data-act="add-hist">Eintrag hinzufügen</button></div>
+  </section>
+
+  <section class="card stack" style="gap:12px"><div class="card-h" style="margin:0"><div><span class="eyebrow">Letzte Aktivitäten</span><h3>${S.activities.length} gesamt</h3></div>
+    <div class="row">
+    ${confirmWipe ? `<button class="btn danger" data-act="wipe-yes">Alle Daten löschen</button><button class="btn ghost" data-act="wipe-no">Abbrechen</button>` : `<button class="btn danger" data-act="wipe">Alles löschen</button>`}</div></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Datum</th><th>Name</th><th class="num">km</th><th class="num">Zeit</th><th class="num">Pace</th><th class="num">HF</th></tr></thead><tbody>
+    ${acts.slice(0, 15).map(a => `<tr><td class="mono">${esc(fmtDate(a.date, { day: '2-digit', month: '2-digit', year: '2-digit' }))}</td><td>${a.race ? '<span class="pill warn plain">WK</span> ' : ''}${esc(a.name || (a.sport === 'run' ? 'Lauf' : a.sport))}</td><td class="num mono">${fmtNum(a.distance / 1000, 1)}</td><td class="num mono">${E.fmtTime(a.duration)}</td><td class="num mono">${a.sport === 'run' && a.distance ? E.fmtPace(a.duration / (a.distance / 1000)) : '–'}</td><td class="num mono">${a.hr ? Math.round(a.hr) : '–'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Keine Aktivitäten.</td></tr>'}
+    </tbody></table></div>
+  </section>
+  </div>`;
+}
+
+// Full-stack mode: the Next.js server sets window.LAUFWERK_SERVER and provides /api routes
+const srv = () => window.LAUFWERK_SERVER || null;
+function connRow(name, ok, action, extra, words) {
+  const [yes, no] = words || ['verbunden', 'nicht verbunden'];
+  return `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding-block:10px"><div class="row" style="gap:10px"><b>${name}</b><span class="pill ${ok ? 'good' : 'neutral'}">${ok ? yes : no}</span>${extra || ''}</div><div class="row">${action}</div></div>`;
+}
+const KB = { busy: false };
+function connectionsHtml() {
+  const sv = srv();
+  const c = (sv && sv.connections) || {};
+  let ai;
+  if (!sv) ai = connRow('Claude-Konto', !!CAP.sample, '', '', ['angemeldet', 'nicht angemeldet']);
+  else {
+    const a = sv.ai || {};
+    const kv = (k, v) => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding-block:8px"><span class="ink2">${k}</span><span class="mono small">${v}</span></div>`;
+    ai = `${connRow('KI', a.active, '', '', ['aktiv', 'nicht konfiguriert'])}
+      ${kv('Modell', esc(a.model || '–'))}${kv('Endpunkt', esc(a.style === 'claude-cli' ? 'Claude-Abo über Claude Code (lokal)' : (a.style === 'anthropic' ? 'Claude Messages · ' : 'OpenAI-kompatibel · ') + (a.host || '–')))}
+      ${kv('Wissensbasis', `${a.knowledgeFiles || 0} Dateien · ${a.knowledgeChunks || 0} Abschnitte`)}${kv('Suche', a.embeddings ? 'Embeddings + BM25' : 'BM25')}
+      <div class="row" style="margin-top:10px"><button class="btn" data-act="kb-rebuild" ${KB.busy ? 'disabled' : ''}>Wissensbasis neu aufbauen</button></div>`;
+  }
+  const when = t => t ? `<span class="small muted">${esc(new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</span>` : '';
+  const gm = sv ? connRow('Garmin (garmin-mcp)', c.garmin,
+      c.garmin ? `<button class="btn" data-act="gm-sync" ${GM.busy ? 'disabled' : ''}>${GM.busy ? '<span class="spin"></span>' : 'Synchronisieren'}</button>` : '<span class="small muted">~/garmin-mcp nicht gefunden</span>',
+      when(c.garminLastSync), ['eingerichtet', 'nicht eingerichtet'])
+    + (c.garmin ? `<p class="small muted" style="margin-top:8px">Synchronisieren holt neue Aktivitäten und legt die geplanten Einheiten der nächsten 14 Tage als Workouts („LW · …“) in deinen Garmin-Kalender. Geänderte Einheiten werden ersetzt, nichts doppelt; eigene Garmin-Workouts bleiben unberührt. ${c.garminLastUpload ? 'Zuletzt an Garmin gesendet: ' + esc(new Date(c.garminLastUpload).toLocaleString('de-DE')) : ''}</p>` : '') : '';
+  return `<section class="card"><h3 style="margin-bottom:6px">Verbindungen</h3><div>
+    <div><div class="eyebrow" style="margin-top:6px">Trainingsdaten</div>${gm}${sv && sv.dataDir ? `<p class="small muted" style="margin-top:8px">Datenordner: <span class="mono">${esc(sv.dataDir)}</span></p>` : ''}</div>
+  </div></section>`;
+}
+async function kbRebuild() {
+  KB.busy = true; render();
+  try {
+    const r = await fetch('/api/knowledge', { method: 'POST' }); const j = await r.json();
+    const me = await (await fetch('/api/me')).json(); Object.assign(srv(), { ai: me.ai });
+    toast(`Wissensbasis: ${j.chunks} Abschnitte`);
+  } catch (e) { toast('Neuaufbau fehlgeschlagen'); }
+  KB.busy = false; render();
+}
+async function reloadFromServer() { await loadStored(); derive(); render(); }
+
+// Garmin über garmin-mcp: busy = false | 'down' | 'up'
+const GM = { busy: false };
+function gmButtons() {
+  const box = $('#gm-btns'); const sv = srv();
+  if (!box) return;
+  box.hidden = !(sv && sv.connections && sv.connections.garmin);
+  const b = box.querySelector('button');
+  if (b) { b.disabled = !!GM.busy; b.innerHTML = GM.busy ? '<span class="spin"></span> synchronisiert …' : '<span aria-hidden="true">⇅</span> Synchronisieren'; }
+}
+/** Ein Klick: neue Aktivitäten von Garmin holen, dann geplante Einheiten (14 Tage) an Garmin senden */
+async function gmSync() {
+  if (GM.busy) return;
+  GM.busy = 'down'; S.syncing = true; gmButtons(); render();
+  const msgs = [];
+  try {
+    const r = await fetch('/api/garmin/download', { method: 'POST' }); const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Laden fehlgeschlagen');
+    srv().connections.garminLastSync = new Date().toISOString();
+    msgs.push(j.added ? `${j.added} neue Aktivitäten` : 'keine neuen Aktivitäten');
+    S.syncing = false; await reloadFromServer();
+    if (S.plan) {
+      GM.busy = 'up'; gmButtons();
+      const u = await fetch('/api/garmin/upload', { method: 'POST' }); const k = await u.json();
+      if (!u.ok) throw new Error(k.error || 'Hochladen fehlgeschlagen');
+      srv().connections.garminLastUpload = new Date().toISOString();
+      const err = (k.errors || []).length;
+      msgs.push(k.created || k.deleted ? `${k.created} Workouts an Garmin${k.deleted ? `, ${k.deleted} ersetzt` : ''}` : 'Plan auf Garmin aktuell');
+      if (err) msgs.push(`${err} Einheit(en) nicht übertragbar: ${k.errors.map(x => x.date + ' ' + x.error).join('; ')}`);
+    }
+    toast('Garmin: ' + msgs.join(' · '));
+  } catch (e) { toast('Garmin: ' + (msgs.length ? msgs.join(' · ') + ' · ' : '') + e.message); }
+  finally { GM.busy = false; S.syncing = false; gmButtons(); render(); }
+}
+async function handleFiles(files) {
+  if (srv()) {
+    const fd = new FormData(); files.forEach(f => fd.append('files', f));
+    S.syncing = true; render();
+    try {
+      const r = await fetch('/api/import', { method: 'POST', body: fd }); const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'Import fehlgeschlagen');
+      S.syncing = false; await reloadFromServer();
+      toast(`${j.added} neue Aktivitäten importiert${j.messages.length ? ' (' + j.messages.join(', ') + ')' : ''}`);
+    } catch (e) { toast(e.message); }
+    S.syncing = false; render();
+    return;
+  }
+  const incoming = []; const msgs = [];
+  for (const f of files) {
+    const name = f.name.toLowerCase();
+    try {
+      if (name.endsWith('.csv')) { const r = E.importCsv(await f.text()); incoming.push(...r.activities); msgs.push(`${r.activities.length} aus ${r.format}-CSV`); }
+      else if (name.endsWith('.fit')) { const r = E.decodeFitActivity(new Uint8Array(await f.arrayBuffer())); if (r.kind === 'activity') { r.activity.name = f.name.replace(/\.fit$/i, ''); incoming.push(r.activity); } }
+      else if (name.endsWith('.gpx')) incoming.push(E.importGpx(await f.text()));
+    } catch (e) { msgs.push(`${f.name}: ${e.message}`); }
+  }
+  if (!incoming.length) { toast(msgs.join(' · ') || 'Keine Aktivitäten gefunden'); return; }
+  const m = E.mergeActivities(S.activities, incoming);
+  S.activities = m.activities;
+  derive(); save(['activities', 'profile']); render();
+  toast(`${m.added} neue Aktivitäten importiert${msgs.length ? ' (' + msgs.join(', ') + ')' : ''}`);
+}
+
+function distFrom(sel, km) { return sel === 'custom' ? (parseFloat(String(km).replace(',', '.')) || 0) * 1000 : E.DISTANCES[sel]; }
+
+// ------------------------------------------------------------ render & events
+function render() {
+  const main = $('#main');
+  $$('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === S.tab)));
+  const v = S.tab === 'heute' ? viewHeute() : S.tab === 'kalender' ? viewKalender() : S.tab === 'plan' ? viewPlan() : S.tab === 'coach' ? viewCoach() : viewDaten();
+  main.innerHTML = `<div class="view">${v}</div>`;
+  gmButtons();
+  if (S.tab === 'heute') {
+    bindChart('fit', CHART_DATA.fit || [], r => `<b>${esc(fmtDate(r.date))}</b><br>Fitness ${fmtNum(r.ctl)} · Ermüdung ${fmtNum(r.atl)} · Form ${fmtNum(r.tsb)}`, 'line');
+    bindChart('bar-tsb', CHART_DATA.fit || [], r => `<b>${esc(fmtDate(r.date))}</b> · Form ${fmtNum(r.tsb)}`, 'bar');
+    bindChart('bar-wk', CHART_DATA.wk || [], r => `<b>Woche ab ${esc(fmtDate(r.w.week, { day: '2-digit', month: '2-digit' }))}</b><br>${fmtNum(r.w.km, 1)} km · ${r.w.runs} Läufe · längster ${fmtNum(r.w.longest, 1)} km`, 'bar');
+  }
+  if (S.tab === 'daten') bindDrop();
+}
+function bindDrop() {
+  const d = $('#drop'); if (!d) return;
+  d.addEventListener('dragover', e => { e.preventDefault(); d.classList.add('over'); });
+  d.addEventListener('dragleave', () => d.classList.remove('over'));
+  d.addEventListener('drop', e => { e.preventDefault(); d.classList.remove('over'); handleFiles(Array.from(e.dataTransfer.files || [])); });
+}
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act],[data-tab]');
+  if (!el) return;
+  if (el.classList.contains('tab')) { S.tab = el.dataset.tab; SHEET = null; renderSheet(); render(); window.scrollTo(0, 0); return; }
+  const act = el.dataset.act;
+  // overlay backdrop closes only on direct backdrop click
+  if ((act === 'close-sheet' || act === 'close-ck' || act === 'close-act') && e.target !== el) return;
+  switch (act) {
+    case 'goto': S.tab = el.dataset.tab; SHEET = null; CK = null; renderSheet(); render(); window.scrollTo(0, 0); break;
+    case 'open-day': if (S.plan) openDay(el.dataset.date); break;
+    case 'close-sheet': case 'close-sheet-btn': SHEET = null; renderSheet(); break;
+    case 'checkin': openCheckin(); break;
+    case 'close-ck': case 'close-ck-btn': CK = null; renderCheckin(); break;
+    case 'save-ck': saveCheckin(); render(); toast('Check-in gespeichert'); break;
+    case 'save-ck-coach': {
+      const c = saveCheckin(); const r = E.readiness(c, S.derived.metrics, S.profile.restHR);
+      S.tab = 'coach'; render();
+      coachSend(`Check-in heute: Schlaf ${c.sleep}/5, Müdigkeit ${c.fatigue}/5, Beine ${c.soreness}/5, Stress ${c.stress}/5, Motivation ${c.motivation}/5${c.pain ? ', Schmerzen' : ''}${c.note ? '. ' + c.note : ''}. Tagesform ${r.score}/100. Passt das heutige Training so?`);
+      break;
+    }
+    case 'make-plan-ai': makePlanAI(); break;
+    case 'ai-stop': if (aiCtl) aiCtl.abort(); break;
+    case 'new-plan': W.confirmNew = true; render(); break;
+    case 'new-plan-no': W.confirmNew = false; render(); break;
+    case 'new-plan-yes': S.plan = null; W.confirmNew = false; S.planUndo = null; save('plan'); render(); break;
+    case 'toggle-past': W.showPast = !W.showPast; render(); break;
+    case 'export-plan': exportDays(null, `laufwerk-${E.safeName(S.plan.goal.name)}-plan.zip`); break;
+    case 'export-week': { const n = Number(el.dataset.week); exportDays((d, w) => w.index === n, `laufwerk-woche-${n}.zip`); break; }
+    case 'export-day': { const dt = SHEET.date; exportDays(d => d.date === dt, `laufwerk-${dt}.zip`); break; }
+    case 'save-day': try { setWorkout(SHEET.date, { title: SHEET.title, dsl: SHEET.dsl, notes: SHEET.notes, type: SHEET.type }); save('plan'); render(); renderSheet(); toast('Einheit gespeichert'); } catch (err) { toast(err.message); } break;
+    case 'move-day': try { const r = moveWorkout(SHEET.date, SHEET.moveTo); SHEET.date = SHEET.moveTo; SHEET.moveTo = ''; save('plan'); render(); renderSheet(); toast('Einheit ' + r); } catch (err) { toast(err.message); } break;
+    case 'del-day': SHEET.confirmDel = true; renderSheet(); break;
+    case 'del-day-no': SHEET.confirmDel = false; renderSheet(); break;
+    case 'del-day-yes': try { removeWorkout(SHEET.date); SHEET = null; renderSheet(); save('plan'); render(); toast('Ruhetag eingetragen'); } catch (err) { toast(err.message); } break;
+    case 'coach-send': { const i = $('#c-input'); const v = i.value; i.value = ''; coachSend(v); break; }
+    case 'coach-stop': if (coachCtl) coachCtl.abort(); break;
+    case 'clear-chat': S.chat = []; S.planUndo = null; save('chat'); render(); break;
+    case 'undo-plan': if (S.planUndo) { S.plan = JSON.parse(S.planUndo); S.planUndo = null; save('plan'); render(); toast('Planänderungen zurückgenommen'); } break;
+    case 'add-effort': {
+      const distance = distFrom(EF.dist, EF.km), time = E.parseTime(EF.time);
+      if (!(distance > 0) || !(time > 0)) { toast('Bitte Strecke und Zeit angeben.'); break; }
+      S.profile.efforts = (S.profile.efforts || []).concat([{ distance, time, date: EF.date, source: 'manual' }]);
+      EF.time = ''; derive(); save('profile'); render(); toast('Bestleistung gespeichert'); break;
+    }
+    case 'del-effort': {
+      const e0 = S.derived.efforts[Number(el.dataset.i)];
+      S.profile.efforts = (S.profile.efforts || []).filter(x => !(x.distance === e0.distance && x.time === e0.time && x.date === e0.date));
+      derive(); save('profile'); render(); break;
+    }
+    case 'add-hist': {
+      const distance = distFrom(HI.dist, HI.km); if (!(distance > 0) || !HI.date) { toast('Bitte Strecke und Datum angeben.'); break; }
+      const t = HI.time ? E.parseTime(HI.time) : null;
+      S.profile.history = (S.profile.history || []).concat([{ kind: HI.kind, distance, date: HI.date, time: t > 0 ? t : null }]);
+      if (HI.kind === 'race' && t > 0) S.profile.efforts = (S.profile.efforts || []).concat([{ distance, time: t, date: HI.date, source: 'manual' }]);
+      HI.time = ''; derive(); save('profile'); render(); toast('Eintrag gespeichert'); break;
+    }
+    case 'del-hist': S.profile.history.splice(Number(el.dataset.i), 1); derive(); save('profile'); render(); break;
+    case 'open-act': openAct(el.dataset.start, el.dataset.date); break;
+    case 'close-act': case 'close-act-btn': ACT = null; renderAct(); break;
+    case 'w-mode': W.mode = el.dataset.mode; render(); break;
+    case 'avail': {
+      const a = Array.isArray(S.profile.availability) ? S.profile.availability.slice() : [null, null, null, null, null, null, null];
+      const i = Number(el.dataset.dow); a[i] = a[i] === el.dataset.v ? null : el.dataset.v;
+      S.profile.availability = a.some(v => v) ? a : null; save('profile'); render(); break;
+    }
+    case 'avail-reset': S.profile.availability = null; save('profile'); render(); break;
+    case 'gm-sync': gmSync(); break;
+    case 'cal-prev': CAL.month = shiftMonth(CAL.month, -1); render(); break;
+    case 'cal-next': CAL.month = shiftMonth(CAL.month, 1); render(); break;
+    case 'cal-today': CAL.month = TODAY.slice(0, 7); render(); break;
+    case 'kb-rebuild': kbRebuild(); break;
+    case 'wipe': confirmWipe = true; render(); break;
+    case 'wipe-no': confirmWipe = false; render(); break;
+    case 'wipe-yes':
+      confirmWipe = false; S.activities = []; S.plan = null; S.checkins = []; S.chat = []; S.profile = Object.assign({}, DEFAULT_PROFILE);
+      save(['activities', 'plan', 'checkins', 'chat', 'profile']); derive(); render(); toast('Alle Daten gelöscht'); break;
+  }
+});
+
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.w != null) W[t.dataset.w] = t.value;
+  if (t.dataset.s != null && SHEET) SHEET[t.dataset.s] = t.value;
+  if (t.dataset.ef != null) EF[t.dataset.ef] = t.value;
+  if (t.dataset.hi != null) HI[t.dataset.hi] = t.value;
+  if (t.dataset.ck != null && CK) { CK[t.dataset.ck] = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value; const o = $('#ckv-' + t.dataset.ck); if (o) o.textContent = t.value; }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'imp-file') { handleFiles(Array.from(t.files || [])); t.value = ''; return; }
+  if (t.dataset.w != null && (t.tagName === 'SELECT' || t.type === 'date' || t.dataset.w === 'target' || t.dataset.w === 'wish')) render();
+  if (t.dataset.s != null && SHEET && (t.dataset.s === 'dsl' || t.dataset.s === 'moveTo' || t.dataset.s === 'type')) renderSheet();
+  if ((t.dataset.ef != null || t.dataset.hi != null) && t.tagName === 'SELECT') render();
+  if (t.dataset.p != null) {
+    const k = t.dataset.p; let v = t.value.trim();
+    if (t.dataset.text) { S.profile[k] = v; save('profile'); return; }
+    if (t.dataset.pace) v = v ? E.parseTime(v) : null; else if (k === 'daysPerWeek' || k === 'longRunDay') v = v === '' ? null : Number(v); else v = v ? Number(v) : null;
+    if (v !== null && !isFinite(v)) { toast('Ungültiger Wert'); return; }
+    S.profile[k] = v; derive(); save('profile'); render();
+  }
+});
+document.addEventListener('toggle', e => { if (e.target.id === 's-edit' && SHEET) SHEET.editOpen = e.target.open; }, true);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && ACT) { ACT = null; renderAct(); return; }
+  if (e.key === 'Escape' && (SHEET || CK)) { SHEET = null; CK = null; renderSheet(); renderCheckin(); }
+  if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'c-input') { e.preventDefault(); const v = e.target.value; e.target.value = ''; coachSend(v); }
+});
+$$('.tab').forEach(t => t.addEventListener('keydown', e => {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  const tabs = $$('.tab'); const i = tabs.indexOf(t); const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]; n.focus(); n.click();
+}));
+
+// ------------------------------------------------------------ boot
+(function boot() {
+  const hash = (location.hash || '').slice(1);
+  if (['heute', 'kalender', 'plan', 'coach', 'daten', 'einstellungen'].includes(hash)) S.tab = hash === 'einstellungen' ? 'daten' : hash;
+  derive(); render();
+  initCapabilities().then(loadStored).then(found => {
+    if (found) derive();
+    if (S._legacy) { S._legacy = false; save(['plan', 'profile']); }
+    render();
+    setSync(CAP.db ? 'synchronisiert' : 'lokal');
+  }).catch(err => { console.warn(err); setSync('lokal'); });
+})();
+
+})();

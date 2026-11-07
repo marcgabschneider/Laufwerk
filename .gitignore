@@ -1,0 +1,24 @@
+# Abhängigkeiten, Build, Laufzeit
+node_modules/
+.next/
+.runtime/
+web/lib/ui/
+web/lib/runengine.js
+web/next-env.d.ts
+web/tsconfig.tsbuildinfo
+
+# persönliche Daten und Zugangsdaten – niemals committen
+web/data/
+.env
+.env.local
+*.fit
+*.FIT
+*.gpx
+*.duckdb
+
+# System / Editor
+.DS_Store
+.claude/
+.vscode/
+.idea/
+*.zip

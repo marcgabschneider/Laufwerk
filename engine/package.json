@@ -1,0 +1,15 @@
+{
+  "name": "laufwerk-engine",
+  "version": "1.0.0",
+  "description": "Laufwerk Trainings-Engine",
+  "main": "runengine.js",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+        "devDependencies": {
+    "@garmin/fitsdk": "^21.217.0"
+  }
+}
