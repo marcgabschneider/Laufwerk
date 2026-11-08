@@ -36,7 +36,7 @@ Die Garmin-Anbindung übernimmt **[garmin-mcp](https://github.com/NoaMatout/garm
 ### 1. Laufwerk klonen
 
 ```bash
-git clone <URL-dieses-Repos> laufwerk
+git clone https://github.com/marcgabschneider/Laufwerk.git laufwerk
 cd laufwerk
 ```
 

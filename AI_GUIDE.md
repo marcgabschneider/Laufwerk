@@ -42,7 +42,7 @@ Die Oberfläche (`frontend/app.html` + `frontend/app.js`) wird beim Build zusamm
 Reihenfolge einhalten; nach jedem Schritt das Ergebnis prüfen.
 
 1. **Voraussetzungen prüfen:** macOS oder Linux, `git`, `curl`, `uv` (`uv --version`). Node.js ≥ 20 ist optional, `start.sh` lädt es sonst nach `.runtime/`.
-2. **Repo klonen:** `git clone <repo-url> laufwerk && cd laufwerk`
+2. **Repo klonen:** `git clone https://github.com/marcgabschneider/Laufwerk.git laufwerk && cd laufwerk`
 3. **garmin-mcp installieren:**
    ```bash
    git clone https://github.com/NoaMatout/garmin-mcp.git ~/garmin-mcp
