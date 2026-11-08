@@ -143,3 +143,7 @@ npm test        # Engine- und Server-Tests
 
 - [garmin-mcp](https://github.com/NoaMatout/garmin-mcp) für die Garmin-Anbindung
 - [Garmin FIT SDK](https://developer.garmin.com/fit/) zum Testen des Workout-Exports
+
+## Lizenz
+
+[MIT](LICENSE)
