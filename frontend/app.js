@@ -12,23 +12,16 @@ const fmtNum = (x, d = 0) => x == null || !isFinite(x) ? '–' : Number(x).toLoc
 // ------------------------------------------------------------ state
 const DEFAULT_PROFILE = { name: '', age: null, heightCm: null, weightKg: null, maxHR: null, restHR: null, lthr: null, lt1Pace: null, lt2Pace: null, weeklyKm: null, daysPerWeek: 5, longRunDay: 6, efforts: [], history: [] };
 const S = {
-  tab: 'heute', profile: Object.assign({}, DEFAULT_PROFILE), activities: [], plan: null, checkins: [], chat: [],
+  tab: 'heute', profile: Object.assign({}, DEFAULT_PROFILE), activities: [], plan: null, checkins: [], chat: [], chats: [], chatId: null, garmin: null,
   derived: null, syncing: false, coachBusy: false, planUndo: null, aiBusy: false
 };
 const CAP = { db: null, uid: null, sample: null, tools: false, downloads: null, ready: false };
 
 function derive() {
-  S.derived = E.computeState(S.activities, S.profile, TODAY);
+  S.derived = E.computeState(S.activities, S.profile, TODAY, S.garmin);
 }
 
-// ------------------------------------------------------------ persistence
-const LS_KEY = 'laufwerk:v1';
-function lsGet() { try { return JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) { return null; } }
-function lsSet(v) { try { localStorage.setItem(LS_KEY, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
-
-const ACT_FIELDS = ['date', 'sport', 'distance', 'duration', 'hr', 'maxHr', 'race', 'name', 'source', 'start'];
-const packAct = a => ACT_FIELDS.map(k => k === 'distance' || k === 'duration' ? Math.round(a[k] || 0) : a[k] == null ? null : a[k]);
-const unpackAct = r => { const a = {}; ACT_FIELDS.forEach((k, i) => { a[k] = r[i]; }); return a; };
+// ------------------------------------------------------------ persistence (local server, see web/lib/claude-shim.js)
 
 const writeQueue = {};
 function queueWrite(key, fn) {
@@ -44,26 +37,47 @@ async function runQueue(key) {
     q.running = fn().catch(e => { console.warn('save failed', key, e); setSync('Speichern fehlgeschlagen'); });
     await q.running; q.running = null;
   }
-  setSync(CAP.db ? 'gespeichert' : 'lokal gespeichert');
+  setSync('gespeichert');
 }
+// ------------------------------------------------------------ chats
+// Every coach conversation is kept (data/chat.json) and can be reopened and continued.
+function newChatObj() { const t = Date.now(); return { id: 'c' + t.toString(36), title: '', created: t, updated: t, items: [] }; }
+function curChat() { return S.chats.find(c => c.id === S.chatId); }
+function loadChats(d) {
+  if (d && Array.isArray(d.chats)) S.chats = d.chats.filter(c => c && Array.isArray(c.items));
+  else if (d && Array.isArray(d.items) && d.items.length) { // older single-chat format
+    const c = newChatObj(); c.items = d.items; c.created = d.items[0].t || c.created; c.updated = d.items[d.items.length - 1].t || c.updated; S.chats = [c];
+  } else S.chats = [];
+  S.chats.forEach(c => { if (!c.title) c.title = chatTitle(c); });
+  const want = d && d.active && S.chats.find(c => c.id === d.active);
+  const last = S.chats.slice().sort((a, b) => b.updated - a.updated)[0];
+  openChat(want ? want.id : last ? last.id : null);
+}
+function chatTitle(c) { const m = c.items.find(x => x.role === 'user'); return m ? m.content.replace(/\s+/g, ' ').slice(0, 60) : ''; }
+function openChat(id) {
+  let c = id && S.chats.find(x => x.id === id);
+  if (!c) { c = S.chats.find(x => !x.items.length) || newChatObj(); if (!S.chats.includes(c)) S.chats.push(c); }
+  S.chatId = c.id; S.chat = c.items; S.planUndo = null;
+}
+function chatDoc() {
+  return { active: S.chatId, chats: S.chats.filter(c => c.items.length).sort((a, b) => b.updated - a.updated).slice(0, 200) };
+}
+function chatLabel(c) { const d = new Date(c.updated); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}. · ${c.title || 'Chat'}`; }
+
 function userDoc(name) { return CAP.db.doc(`data/users/${CAP.uid}/${name}`); }
 
 function save(what) {
   const all = Array.isArray(what) ? what : [what];
-  if (!CAP.db) {
-    lsSet({ profile: S.profile, isDemo: false, plan: S.plan, checkins: S.checkins.slice(-120), chat: S.chat.slice(-40), activities: S.activities.map(packAct) });
-    setSync('lokal gespeichert');
-    return;
-  }
+  if (!CAP.db) return; // server not reachable: nothing is saved (boot shows the error)
   setSync('speichert …');
   all.forEach(w => {
-    if (w === 'profile') queueWrite('profile', () => userDoc('profile').set({ profile: S.profile, isDemo: false, updatedAt: new Date().toISOString() }));
+    if (w === 'profile') queueWrite('profile', () => userDoc('profile').set({ profile: S.profile, updatedAt: new Date().toISOString() }));
     if (w === 'plan') queueWrite('plan', () => S.plan ? userDoc('plan').set({ plan: S.plan }) : userDoc('plan').delete());
     if (w === 'checkins') queueWrite('checkins', () => userDoc('checkins').set({ items: S.checkins.slice(-120) }));
-    if (w === 'chat') queueWrite('chat', () => userDoc('chat').set({ items: S.chat.slice(-40) }));
+    if (w === 'chat') queueWrite('chat', () => userDoc('chat').set(chatDoc()));
     if (w === 'activities') {
       const byYear = {};
-      S.activities.forEach(a => { const y = a.date.slice(0, 4); (byYear[y] = byYear[y] || []).push(packAct(a)); });
+      S.activities.forEach(a => { const y = a.date.slice(0, 4); (byYear[y] = byYear[y] || []).push(E.packAct(a)); });
       const years = Object.keys(byYear);
       queueWrite('acts-index', () => userDoc('acts-index').set({ years }));
       years.forEach(y => queueWrite('acts-' + y, () => userDoc('acts-' + y).set({ rows: byYear[y] })));
@@ -74,36 +88,21 @@ function save(what) {
 }
 
 async function loadStored() {
-  if (CAP.db) {
-    const [p, plan, ck, chat, idx] = await Promise.all(['profile', 'plan', 'checkins', 'chat', 'acts-index'].map(n => userDoc(n).get().catch(() => ({ exists: false }))));
-    if (!p.exists) return false;
-    const pd = p.data();
-    S.profile = Object.assign({}, DEFAULT_PROFILE, pd.profile || {});
-    const legacyDemo = pd.isDemo !== false;
-    S.plan = plan.exists && !legacyDemo ? plan.data().plan : null;
-    if (legacyDemo) { dropDemoProfile(); S._legacy = true; }
-    S.checkins = ck.exists ? (ck.data().items || []) : [];
-    S.chat = chat.exists ? (chat.data().items || []) : [];
-    const years = idx.exists ? (idx.data().years || []) : [];
-    S._knownYears = years;
-    const docs = await Promise.all(years.map(y => userDoc('acts-' + y).get().catch(() => ({ exists: false }))));
-    S.activities = [];
-    docs.forEach(d => { if (d.exists) (d.data().rows || []).forEach(r => S.activities.push(unpackAct(r))); });
-    S.activities.sort((a, b) => (a.start || a.date) < (b.start || b.date) ? -1 : 1);
-    return true;
-  }
-  const v = lsGet();
-  if (!v) return false;
-  S.profile = Object.assign({}, DEFAULT_PROFILE, v.profile || {});
-  const legacyDemo = v.isDemo !== false;
-  S.plan = legacyDemo ? null : v.plan || null;
-  if (legacyDemo) { dropDemoProfile(); S._legacy = true; } S.checkins = v.checkins || []; S.chat = v.chat || [];
-  S.activities = (v.activities || []).map(unpackAct);
+  if (!CAP.db) throw new Error('server unreachable');
+  const [p, plan, ck, chat, idx, gm] = await Promise.all(['profile', 'plan', 'checkins', 'chat', 'acts-index', 'garmin'].map(n => userDoc(n).get()));
+  S.garmin = gm.exists ? gm.data() : null;
+  if (!p.exists) return false;
+  S.profile = Object.assign({}, DEFAULT_PROFILE, p.data().profile || {});
+  S.plan = plan.exists ? plan.data().plan : null;
+  S.checkins = ck.exists ? (ck.data().items || []) : [];
+  loadChats(chat.exists ? chat.data() : null);
+  const years = idx.exists ? (idx.data().years || []) : [];
+  S._knownYears = years;
+  const docs = await Promise.all(years.map(y => userDoc('acts-' + y).get()));
+  S.activities = [];
+  docs.forEach(d => { if (d.exists) (d.data().rows || []).forEach(r => S.activities.push(E.unpackAct(r))); });
+  S.activities.sort((a, b) => (a.start || a.date) < (b.start || b.date) ? -1 : 1);
   return true;
-}
-/** earlier versions stored example values; remove them so nothing fake remains */
-function dropDemoProfile() {
-  if (S.profile.name === 'Beispiel-Läufer' || (S.profile.maxHR === 188 && S.profile.restHR === 46)) Object.assign(S.profile, { name: '', maxHR: null, restHR: null });
 }
 
 function setSync(t) { const el = $('#sync'); if (el) el.textContent = t; }
@@ -275,7 +274,9 @@ function viewHeute() {
   const perfCard = D.perf ? `<div class="card"><div class="card-h"><h3>Leistung &amp; Prognosen</h3></div>
       <div class="metrics" style="margin-bottom:12px">
         <div class="metric"><span class="eyebrow">Kritische Geschw.</span><span class="v num" style="font-size:1.6rem">${E.fmtPace(1000 / D.perf.cs)}<small>/km</small></span><span class="d">Tempo, das du etwa 30–40 min halten kannst – die Grenze zwischen „hart, aber stabil“ und „Ermüdung baut sich auf“.</span></div>
-                <div class="metric"><span class="eyebrow">VDOT</span><span class="v num" style="font-size:1.6rem">${fmtNum(D.vdot, 1)}</span><span class="d">Leistungsindex nach Jack Daniels aus deinen Bestzeiten. Entspricht ungefähr der VO₂max, die zu diesen Zeiten passt.</span></div>
+                <div class="metric">${D.vo2Source === 'garmin'
+          ? `<span class="eyebrow">VO₂max</span><span class="v num" style="font-size:1.6rem">${fmtNum(D.vdot, 1)}</span>`
+          : `<span class="eyebrow">VDOT</span><span class="v num" style="font-size:1.6rem">${fmtNum(D.vdot, 1)}</span><span class="d">Leistungsindex nach Jack Daniels aus deinen Bestzeiten. Entspricht ungefähr der VO₂max, die zu diesen Zeiten passt.</span>`}</div>
       </div>
       <div class="tbl-wrap"><table><thead><tr><th>Strecke</th><th class="num">Prognose</th><th class="num">Pace</th></tr></thead><tbody>
       ${D.predictions.map(p => `<tr><td>${esc(E.distLabel(p.distance))}</td><td class="num mono">${E.fmtTime(p.time)}</td><td class="num mono">${E.fmtPace(p.time / (p.distance / 1000))}</td></tr>`).join('')}
@@ -582,7 +583,7 @@ function athleteSummary() {
   return [
     `Profil: ${S.profile.age ? 'Alter ' + S.profile.age + ', ' : ''}${S.profile.weightKg ? 'Gewicht ' + S.profile.weightKg + ' kg, ' : ''}Max-HF ${S.profile.maxHR || '?'}, Ruhe-HF ${S.profile.restHR || '?'}, Lauftage/Woche ${S.profile.daysPerWeek || 'automatisch'}, Long-Run-Tag ${DOW_LONG[S.profile.longRunDay]}`,
     `Fitness: CTL ${fmtNum(m.ctl)}, ATL ${fmtNum(m.atl)}, TSB ${fmtNum(m.tsb)}, ACWR ${m.acwr == null ? '–' : fmtNum(m.acwr, 2)}, km letzte 7 Tage ${fmtNum(m.km7)}, Ø 4 Wochen ${fmtNum(m.kmWeekAvg4)}, Ø 12 Wochen ${fmtNum(m.kmWeekAvg12)}`,
-    D.perf ? `Leistung: CS ${E.fmtPace(1000 / D.perf.cs)}/km, D' ${fmtNum(D.perf.dPrime)} m, VDOT ${fmtNum(D.vdot, 1)}. Prognosen: ${D.predictions.map(p => E.distLabel(p.distance) + ' ' + E.fmtTime(p.time)).join(', ')}` : 'Leistung: unbekannt',
+    D.perf ? `Leistung: CS ${E.fmtPace(1000 / D.perf.cs)}/km, D' ${fmtNum(D.perf.dPrime)} m, ${D.vo2Source === 'garmin' ? 'VO₂max' : 'VDOT'} ${fmtNum(D.vdot, 1)}. Prognosen: ${D.predictions.map(p => E.distLabel(p.distance) + ' ' + E.fmtTime(p.time)).join(', ')}` : 'Leistung: unbekannt',
     `Zonen:\n${zoneTxt}`,
     `Wochen-km (älteste zuerst): ${D.weekly.slice(-10).map(w => fmtNum(w.km)).join(', ')}`,
     `Historie: ${a.lastRace ? `letzter Wettkampf ${E.distLabel(a.lastRace.distance)} am ${a.lastRace.date}${a.lastRace.time ? ' in ' + E.fmtTime(a.lastRace.time) : ''}, vor ${a.daysSinceRace} Tagen, Rest-Regeneration ${a.recoveryRemaining} Tage` : 'kein Wettkampf erkannt'}. ${a.detrained ? 'Trainingspause/Detraining erkannt.' : ''} ${a.recentBlock ? 'Frischer Trainingsblock vorhanden.' : ''}`,
@@ -808,12 +809,16 @@ function mdLite(t) {
   return html.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 }
 function viewCoach() {
+  if (!curChat()) openChat(null);
   const ck = latestCheckin();
   const rd = ck && ck.date === TODAY ? E.readiness(ck, S.derived.metrics, S.profile.restHR) : null;
   const msgs = S.chat.map(m => `<div class="msg ${m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : 'ai'}">${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : mdLite(m.content)}</div>`).join('');
   return `<section class="chat">
     <div class="card"><div class="card-h" style="margin-bottom:8px"><div class="stack" style="gap:2px"><span class="eyebrow">KI-Coach</span><h2>Check-in &amp; Plananpassung</h2></div>
-      <div class="row">${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">Tagesform ${rd.score}</span>` : ''}<button class="btn" data-act="checkin">${rd ? 'Check-in ändern' : 'Check-in'}</button>${S.chat.length ? '<button class="btn ghost" data-act="clear-chat">Verlauf leeren</button>' : ''}</div></div>
+      <div class="row">${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">Tagesform ${rd.score}</span>` : ''}<button class="btn" data-act="checkin">${rd ? 'Check-in ändern' : 'Check-in'}</button></div></div>
+      <div class="row chat-bar"><select id="chat-pick" aria-label="Gespeicherte Chats" ${S.coachBusy ? 'disabled' : ''}>${S.chats.slice().sort((a, b) => b.updated - a.updated).map(c => `<option value="${c.id}" ${c.id === S.chatId ? 'selected' : ''}>${c.items.length ? esc(chatLabel(c)) : 'Neuer Chat'}</option>`).join('')}</select>
+        <button class="btn" data-act="chat-new" ${S.coachBusy || !S.chat.length ? 'disabled' : ''}>Neuer Chat</button>
+        ${S.chat.length && !S.coachBusy ? (S.confirmChatDel ? '<button class="btn danger" data-act="chat-del-yes">Wirklich löschen</button><button class="btn ghost" data-act="chat-del-no">Abbrechen</button>' : '<button class="btn ghost" data-act="chat-del">Chat löschen</button>') : ''}</div>
       ${CAP.sample ? '' : '<div class="row" style="margin-top:4px"><span class="pill warn">Keine KI verbunden</span><button class="btn" data-act="goto" data-tab="daten">KI verbinden</button></div>'}
     </div>
     <div class="msgs" id="msgs">${msgs || `<div class="msg sys">Noch keine Nachrichten. Starte mit einem Check-in oder einer Frage.</div>`}${S.coachBusy ? '<div class="msg ai" id="ai-live"><span class="spin"></span> denkt nach …</div>' : ''}
@@ -822,32 +827,6 @@ function viewCoach() {
       <div class="composer"><textarea id="c-input" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
       ${S.coachBusy ? '<button class="btn" data-act="coach-stop">Stopp</button>' : `<button class="btn primary" data-act="coach-send" ${CAP.sample ? '' : 'disabled'}>Senden</button>`}</div>
     </div></section>`;
-}
-
-function coachContext() {
-  const upcoming = S.plan ? S.plan.weeks.flatMap(w => w.days.map(d => Object.assign({ phase: w.phaseLabel, week: w.index }, d))).filter(d => d.date >= E.isoDate(E.addDays(TODAY, -7)) && d.date <= E.isoDate(E.addDays(TODAY, 14))) : [];
-  const recent = S.activities.filter(a => a.date >= E.isoDate(E.addDays(TODAY, -10))).map(a => `${a.date} ${a.sport} ${a.name || ''} ${fmtNum(a.distance / 1000, 1)} km ${E.fmtTime(a.duration)}${a.distance ? ' (' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km)' : ''}${a.hr ? ' HF ' + Math.round(a.hr) : ''}`).join('\n');
-  const cks = S.checkins.slice(-4).map(c => { const r = E.readiness(c, S.derived.metrics, S.profile.restHR); return `${c.date}: Schlaf ${c.sleep}/5, Müdigkeit ${c.fatigue}/5, Beine ${c.soreness}/5, Stress ${c.stress}/5, Motivation ${c.motivation}/5${c.pain ? ', SCHMERZEN' : ''}${c.rhr ? ', RHF ' + c.rhr : ''}${c.note ? ', Notiz: ' + c.note : ''} → Tagesform ${r.score}`; }).join('\n');
-  return `Du bist der KI-Laufcoach in der App „Laufwerk“. Antworte auf Deutsch in der Du-Form, knapp und konkret (meist unter 150 Wörtern), ohne Floskeln. Stütze dich auf Trainingswissenschaft (Belastung/Erholung, Superkompensation, Intensitätsverteilung, ACWR, Regeneration nach Wettkämpfen).
-Sicherheit: Bei Schmerzen, die beim Laufen schlimmer werden, Fieber, Brustschmerz, Schwindel: kein Training und ärztliche Abklärung empfehlen. Keine Diagnosen stellen.
-Planänderungen: ${S.plan && CAP.tools ? 'Nutze die Tools. Kleine, eindeutige Anpassungen (z. B. heute locker statt Intervalle wegen schlechter Tagesform, eine Einheit tauschen, weil der Athlet keine Zeit hat) setzt du direkt um und nennst sie. Größere Umbauten (mehrere Wochen) schlägst du erst vor und setzt sie nach Zustimmung um. Der Athlet kann alles rückgängig machen.' : 'Du kannst den Plan nicht direkt ändern. Beschreibe konkrete Änderungen mit Datum und Workout-Notation, der Athlet übernimmt sie.'}
-
-Heute: ${DOW_LONG[E.dowMon(TODAY)]}, ${TODAY}.
-
-ATHLET
-${athleteSummary()}
-
-${S.plan ? `PLAN: ${S.plan.goal.name}, ${E.distLabel(S.plan.goal.distance)} am ${S.plan.goal.raceDate}, Renntempo ${E.fmtPace(S.plan.rpPace)}/km. Phasen: ${S.plan.skeleton.phases.map(p => p.name + ' ' + p.weeks).join(', ')}.
-Einheiten (letzte 7 bis nächste 14 Tage):
-${upcoming.map(d => `${d.date} (${E.DOW_DE[d.dow]}, W${d.week} ${d.phase}) [${d.type}] ${d.title} | ${d.dsl} | ≈${d.estKm} km`).join('\n') || 'keine'}` : 'PLAN: noch keiner erstellt. Verweise für einen neuen Plan auf den Planer (Tab „Plan“).'}
-
-AKTIVITÄTEN letzte 10 Tage:
-${recent || 'keine'}
-
-CHECK-INS:
-${cks || 'keine'}
-
-${DSL_SPEC}`;
 }
 
 let coachCtl = null;
@@ -868,26 +847,28 @@ function coachTools(markChanged) {
 async function coachSend(text) {
   text = String(text || '').trim();
   if (!text || !CAP.sample || S.coachBusy) return;
-  S.chat.push({ role: 'user', content: text, t: Date.now() });
+  if (!curChat()) openChat(null);
+  const conv = curChat(), log = S.chat;
+  log.push({ role: 'user', content: text, t: Date.now() });
+  if (conv) { conv.updated = Date.now(); if (!conv.title) conv.title = chatTitle(conv); }
   S.coachBusy = true; S.planUndo = null;
   render(); scrollChat();
   coachCtl = new AbortController();
   const history = S.chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12).map(m => ({ role: m.role, content: m.content }));
   while (history.length && history[0].role !== 'user') history.shift();
-  // the local server adds system prompt + RAG context; without a server it is sent inline
-  const turns = srv() ? history : [{ role: 'user', content: coachContext() }].concat(history);
   let snapshot = null;
   const mark = () => { if (!snapshot) snapshot = JSON.stringify(S.plan); };
   const opts = { mode: 'coach', signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'); if (el) { el.innerHTML = mdLite(t); scrollChat(); } } };
   if (S.plan && CAP.tools) { opts.tools = coachTools(mark); }
   try {
-    const res = await CAP.sample(turns, opts);
-    S.chat.push({ role: 'assistant', content: res.text, t: Date.now(), sources: res.sources || null });
+    const res = await CAP.sample(history, opts); // the server adds system prompt + RAG context
+    log.push({ role: 'assistant', content: res.text, t: Date.now(), sources: res.sources || null });
   } catch (e) {
-    if (e && e.text) S.chat.push({ role: 'assistant', content: e.text + (e.code === 'cancelled' ? '\n\n(gestoppt)' : '\n\n(unterbrochen)'), t: Date.now() });
-    else if (!e || e.code !== 'cancelled') S.chat.push({ role: 'sys', content: sampleErrText(e), t: Date.now() });
+    if (e && e.text) log.push({ role: 'assistant', content: e.text + (e.code === 'cancelled' ? '\n\n(gestoppt)' : '\n\n(unterbrochen)'), t: Date.now() });
+    else if (!e || e.code !== 'cancelled') log.push({ role: 'sys', content: sampleErrText(e), t: Date.now() });
   } finally {
     S.coachBusy = false;
+    if (conv) conv.updated = Date.now();
     if (snapshot) { S.planUndo = snapshot; toast('Coach hat den Plan angepasst'); }
     save('chat'); render(); scrollChat();
   }
@@ -902,6 +883,8 @@ function viewDaten() {
   const p = S.profile, acts = S.activities.slice().reverse();
   const runs = S.activities.filter(a => a.sport === 'run');
   const paceVal = v => v ? E.fmtPace(v) : '';
+  const G = S.garmin || {};
+  const fixed = v => v ? ' disabled' : '';
   const opt = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`;
   const distOpts = cur => `${opt('5k', '5 km', cur)}${opt('10k', '10 km', cur)}${opt('hm', 'Halbmarathon', cur)}${opt('m', 'Marathon', cur)}${opt('custom', 'Andere', cur)}`;
   const measuredMax = S.activities.reduce((mx, a) => a.maxHr > mx ? a.maxHr : mx, 0);
@@ -913,14 +896,14 @@ function viewDaten() {
       <label class="f">Alter (Jahre)<input type="number" id="p-age" data-p="age" value="${p.age || ''}" min="10" max="99" inputmode="numeric"></label>
       <label class="f">Größe (cm)<input type="number" id="p-height" data-p="heightCm" value="${p.heightCm || ''}" min="120" max="230" inputmode="numeric"></label>
       <label class="f">Gewicht (kg)<input type="number" id="p-weight" data-p="weightKg" value="${p.weightKg || ''}" min="30" max="200" step="0.1" inputmode="decimal"></label>
-      <label class="f">Max-HF<input type="number" id="p-max" data-p="maxHR" value="${p.maxHR || ''}" placeholder="${measuredMax || ageMax || ''}" inputmode="numeric"></label>
-      <label class="f">Ruhe-HF<input type="number" id="p-rest" data-p="restHR" value="${p.restHR || ''}" inputmode="numeric"></label>
+      <label class="f">Max-HF<input type="number" id="p-max" data-p="maxHR" value="${G.maxHr || p.maxHR || ''}"${fixed(G.maxHr)} placeholder="${measuredMax || ageMax || ''}" inputmode="numeric"></label>
+      <label class="f">Ruhe-HF<input type="number" id="p-rest" data-p="restHR" value="${G.restHr || p.restHR || ''}"${fixed(G.restHr)} inputmode="numeric"></label>
     </div>
     <div class="small muted stack" style="gap:2px">
-      ${measuredMax ? `<span>Höchste gemessene HF in deinen Aktivitäten: <b class="mono">${measuredMax}</b> (gemessen; die echte Max-HF kann höher liegen).</span>` : ''}
-      ${ageMax ? `<span>Altersformel (Tanaka): <b class="mono">${ageMax}</b> (geschätzt, Streuung ±10 Schläge).</span>` : ''}
+      ${measuredMax && !G.maxHr ? `<span>Höchste gemessene HF in deinen Aktivitäten: <b class="mono">${measuredMax}</b> (gemessen; die echte Max-HF kann höher liegen).</span>` : ''}
+      ${ageMax && !G.maxHr ? `<span>Altersformel (Tanaka): <b class="mono">${ageMax}</b> (geschätzt, Streuung ±10 Schläge).</span>` : ''}
       ${bmi ? `<span>BMI: <b class="mono">${fmtNum(bmi, 1)}</b> (berechnet).</span>` : ''}
-      <span>Ruhepuls und Gewicht liefert die Garmin-Anbindung nicht – bitte selbst eintragen.</span>
+      ${G.restHr ? '' : '<span>Ruhepuls und Gewicht liefert die Garmin-Anbindung nicht – bitte selbst eintragen.</span>'}
     </div>
   </section>
 
@@ -934,16 +917,16 @@ function viewDaten() {
   <section class="card stack" style="gap:12px"><div><span class="eyebrow">Physiologie</span><h3>Schwellen</h3></div>
     <p class="small muted">Leer lassen = Schätzung aus deinen Läufen (grau). Nur eintragen, wenn du Labor- oder Feldtestwerte hast.</p>
     <div class="fgrid">
-      <label class="f">LTHR (Schwellen-HF)<input type="number" id="p-lthr" data-p="lthr" value="${p.lthr || ''}" placeholder="${S.derived.zones && S.derived.zones.anchors.lthr ? S.derived.zones.anchors.lthr : ''}" inputmode="numeric"></label>
+      <label class="f">LTHR (Schwellen-HF)<input type="number" id="p-lthr" data-p="lthr" value="${G.ltHr || p.lthr || ''}"${fixed(G.ltHr)} placeholder="${S.derived.zones && S.derived.zones.anchors.lthr ? S.derived.zones.anchors.lthr : ''}" inputmode="numeric"></label>
       <label class="f">LT1-Pace<input type="text" id="p-lt1" data-p="lt1Pace" data-pace="1" value="${paceVal(p.lt1Pace)}" placeholder="${S.derived.zones ? E.fmtPace(S.derived.zones.anchors.lt1Pace) : 'm:ss'}"></label>
-      <label class="f">LT2-Pace<input type="text" id="p-lt2" data-p="lt2Pace" data-pace="1" value="${paceVal(p.lt2Pace)}" placeholder="${S.derived.zones ? E.fmtPace(S.derived.zones.anchors.lt2Pace) : 'm:ss'}"></label>
+      <label class="f">LT2-Pace<input type="text" id="p-lt2" data-p="lt2Pace" data-pace="1" value="${G.ltSpeed ? E.fmtPace(1000 / G.ltSpeed) : paceVal(p.lt2Pace)}"${fixed(G.ltSpeed)} placeholder="${S.derived.zones ? E.fmtPace(S.derived.zones.anchors.lt2Pace) : 'm:ss'}"></label>
       <label class="f">Typischer Wochenumfang km<input type="number" id="p-wk" data-p="weeklyKm" value="${p.weeklyKm || ''}" placeholder="${fmtNum(S.derived.metrics.kmWeekAvg12)}" inputmode="numeric"></label>
     </div>
   </section>
 
   <section class="card stack" style="gap:12px"><div><span class="eyebrow">Leistungsdiagnostik</span><h3>Bestleistungen</h3></div>
     <div class="tbl-wrap"><table><thead><tr><th>Datum</th><th>Strecke</th><th class="num">Zeit</th><th>Quelle</th><th></th></tr></thead><tbody>
-    ${S.derived.efforts.map((e, i) => `<tr><td class="mono">${esc(e.date || '–')}</td><td>${esc(E.distLabel(e.distance))}</td><td class="num mono">${E.fmtTime(e.time)}</td><td class="small muted">${e.source === 'activity' ? 'automatisch' : 'manuell'}</td><td>${e.source === 'activity' ? '' : `<button class="btn ghost small" data-act="del-effort" data-i="${i}" aria-label="Löschen">✕</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Noch keine.</td></tr>'}
+    ${S.derived.efforts.map((e, i) => `<tr><td class="mono">${esc(e.date || '–')}</td><td>${esc(E.distLabel(e.distance))}</td><td class="num mono">${E.fmtTime(e.time)}</td><td class="small muted">${e.source === 'activity' ? 'automatisch' : e.source === 'garmin' ? '' : 'manuell'}</td><td>${e.source !== 'manual' ? '' : `<button class="btn ghost small" data-act="del-effort" data-i="${i}" aria-label="Löschen">✕</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Noch keine.</td></tr>'}
     </tbody></table></div>
     <div class="fgrid">
       <label class="f">Strecke<select id="ef-dist" data-ef="dist">${distOpts(EF.dist)}</select></label>
@@ -1054,32 +1037,15 @@ async function gmSync() {
   finally { GM.busy = false; S.syncing = false; gmButtons(); render(); }
 }
 async function handleFiles(files) {
-  if (srv()) {
-    const fd = new FormData(); files.forEach(f => fd.append('files', f));
-    S.syncing = true; render();
-    try {
-      const r = await fetch('/api/import', { method: 'POST', body: fd }); const j = await r.json();
-      if (!r.ok) throw new Error(j.error || 'Import fehlgeschlagen');
-      S.syncing = false; await reloadFromServer();
-      toast(`${j.added} neue Aktivitäten importiert${j.messages.length ? ' (' + j.messages.join(', ') + ')' : ''}`);
-    } catch (e) { toast(e.message); }
-    S.syncing = false; render();
-    return;
-  }
-  const incoming = []; const msgs = [];
-  for (const f of files) {
-    const name = f.name.toLowerCase();
-    try {
-      if (name.endsWith('.csv')) { const r = E.importCsv(await f.text()); incoming.push(...r.activities); msgs.push(`${r.activities.length} aus ${r.format}-CSV`); }
-      else if (name.endsWith('.fit')) { const r = E.decodeFitActivity(new Uint8Array(await f.arrayBuffer())); if (r.kind === 'activity') { r.activity.name = f.name.replace(/\.fit$/i, ''); incoming.push(r.activity); } }
-      else if (name.endsWith('.gpx')) incoming.push(E.importGpx(await f.text()));
-    } catch (e) { msgs.push(`${f.name}: ${e.message}`); }
-  }
-  if (!incoming.length) { toast(msgs.join(' · ') || 'Keine Aktivitäten gefunden'); return; }
-  const m = E.mergeActivities(S.activities, incoming);
-  S.activities = m.activities;
-  derive(); save(['activities', 'profile']); render();
-  toast(`${m.added} neue Aktivitäten importiert${msgs.length ? ' (' + msgs.join(', ') + ')' : ''}`);
+  const fd = new FormData(); files.forEach(f => fd.append('files', f));
+  S.syncing = true; render();
+  try {
+    const r = await fetch('/api/import', { method: 'POST', body: fd }); const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Import fehlgeschlagen');
+    S.syncing = false; await reloadFromServer();
+    toast(`${j.added} neue Aktivitäten importiert${j.messages.length ? ' (' + j.messages.join(', ') + ')' : ''}`);
+  } catch (e) { toast(e.message); }
+  S.syncing = false; render();
 }
 
 function distFrom(sel, km) { return sel === 'custom' ? (parseFloat(String(km).replace(',', '.')) || 0) * 1000 : E.DISTANCES[sel]; }
@@ -1141,7 +1107,10 @@ document.addEventListener('click', e => {
     case 'del-day-yes': try { removeWorkout(SHEET.date); SHEET = null; renderSheet(); save('plan'); render(); toast('Ruhetag eingetragen'); } catch (err) { toast(err.message); } break;
     case 'coach-send': { const i = $('#c-input'); const v = i.value; i.value = ''; coachSend(v); break; }
     case 'coach-stop': if (coachCtl) coachCtl.abort(); break;
-    case 'clear-chat': S.chat = []; S.planUndo = null; save('chat'); render(); break;
+    case 'chat-new': S.confirmChatDel = false; openChat(null); save('chat'); render(); break;
+    case 'chat-del': S.confirmChatDel = true; render(); break;
+    case 'chat-del-no': S.confirmChatDel = false; render(); break;
+    case 'chat-del-yes': S.confirmChatDel = false; S.chats = S.chats.filter(c => c.id !== S.chatId); openChat((S.chats.slice().sort((a, b) => b.updated - a.updated)[0] || {}).id); save('chat'); render(); toast('Chat gelöscht'); break;
     case 'undo-plan': if (S.planUndo) { S.plan = JSON.parse(S.planUndo); S.planUndo = null; save('plan'); render(); toast('Planänderungen zurückgenommen'); } break;
     case 'add-effort': {
       const distance = distFrom(EF.dist, EF.km), time = E.parseTime(EF.time);
@@ -1179,7 +1148,7 @@ document.addEventListener('click', e => {
     case 'wipe': confirmWipe = true; render(); break;
     case 'wipe-no': confirmWipe = false; render(); break;
     case 'wipe-yes':
-      confirmWipe = false; S.activities = []; S.plan = null; S.checkins = []; S.chat = []; S.profile = Object.assign({}, DEFAULT_PROFILE);
+      confirmWipe = false; S.activities = []; S.plan = null; S.checkins = []; S.chats = []; openChat(null); S.profile = Object.assign({}, DEFAULT_PROFILE);
       save(['activities', 'plan', 'checkins', 'chat', 'profile']); derive(); render(); toast('Alle Daten gelöscht'); break;
   }
 });
@@ -1194,6 +1163,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'chat-pick') { if (!S.coachBusy) { S.confirmChatDel = false; openChat(t.value); save('chat'); render(); scrollChat(); } return; }
   if (t.id === 'imp-file') { handleFiles(Array.from(t.files || [])); t.value = ''; return; }
   if (t.dataset.w != null && (t.tagName === 'SELECT' || t.type === 'date' || t.dataset.w === 'target' || t.dataset.w === 'wish')) render();
   if (t.dataset.s != null && SHEET && (t.dataset.s === 'dsl' || t.dataset.s === 'moveTo' || t.dataset.s === 'type')) renderSheet();
@@ -1224,10 +1194,9 @@ $$('.tab').forEach(t => t.addEventListener('keydown', e => {
   derive(); render();
   initCapabilities().then(loadStored).then(found => {
     if (found) derive();
-    if (S._legacy) { S._legacy = false; save(['plan', 'profile']); }
     render();
-    setSync(CAP.db ? 'synchronisiert' : 'lokal');
-  }).catch(err => { console.warn(err); setSync('lokal'); });
+    setSync('synchronisiert');
+  }).catch(err => { console.warn(err); setSync('Server nicht erreichbar'); toast('Laufwerk-Server nicht erreichbar – Seite neu laden, wenn er läuft.'); });
 })();
 
 })();

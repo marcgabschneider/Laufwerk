@@ -9,6 +9,7 @@ Commands (all print one JSON object on stdout; logs go to stderr):
     status       database, worker and write-switch state
     activities   every stored activity in a flat, Laufwerk-friendly shape
     sync         pull new activities from Garmin (through the worker if it runs)
+    metrics      Garmin's VO2max, lactate threshold, HR zones and race predictions
     upload       read {"create": [...], "delete": [...]} from stdin, create and
                  schedule workouts, delete the ones Laufwerk created earlier
 """
@@ -275,8 +276,64 @@ def cmd_detail() -> None:
     out({"ok": True, "summary": summary, "laps": laps, "splits": splits, "series": series})
 
 
+def cmd_metrics() -> None:
+    """Performance values Garmin computes for the runner (read-only).
+
+    Garmin keeps running pace zones on the watch only, so they are not here;
+    Laufwerk derives them from the threshold pace.
+    """
+    from datetime import date, datetime
+
+    from garmin_mcp.config import get_settings
+    from garmin_mcp.garmin.health_reader import _client
+
+    c = _client(get_settings())
+    today = date.today().isoformat()
+    res: dict[str, Any] = {"ok": True, "fetchedAt": datetime.now().astimezone().isoformat(), "errors": []}
+
+    def get(name, fn):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - one missing value must not drop the others
+            res["errors"].append(f"{name}: {exc}"[:200])
+            return None
+
+    status = get("vo2max", lambda: c.get_training_status(today)) or {}
+    vo2 = ((status.get("mostRecentVO2Max") or {}).get("generic")) or {}
+    if vo2.get("vo2MaxPreciseValue") or vo2.get("vo2MaxValue"):
+        res["vo2max"] = vo2.get("vo2MaxPreciseValue") or vo2.get("vo2MaxValue")
+        res["vo2maxDate"] = vo2.get("calendarDate")
+
+    lt = ((get("lactateThreshold", c.get_lactate_threshold) or {}).get("speed_and_heart_rate")) or {}
+    if lt.get("speed"):
+        res["ltSpeed"] = round(lt["speed"] * 10, 4)  # Garmin stores this speed in units of 10 m/s
+    if lt.get("heartRate"):
+        res["ltHr"] = lt["heartRate"]
+    if lt.get("calendarDate"):
+        res["ltDate"] = str(lt["calendarDate"])[:10]
+
+    zones = get("hrZones", c.get_heart_rate_zones) or []
+    z = next((x for x in zones if x.get("sport") == "RUNNING"), None) or next(
+        (x for x in zones if x.get("sport") == "DEFAULT"), None)
+    if z:
+        res["maxHr"] = z.get("maxHeartRateUsed")
+        res["restHr"] = z.get("restingHeartRateUsed")
+        floors = [z.get(f"zone{i}Floor") for i in range(1, 6)]
+        if all(floors):
+            res["hrZoneFloors"] = floors
+        res["hrZoneMethod"] = z.get("trainingMethod")
+
+    rp = get("racePredictions", c.get_race_predictions) or {}
+    preds = {d: rp.get(k) for d, k in (("5000", "time5K"), ("10000", "time10K"),
+                                        ("21097.5", "timeHalfMarathon"), ("42195", "timeMarathon")) if rp.get(k)}
+    if preds:
+        res["predictions"] = preds
+        res["predictionsDate"] = rp.get("calendarDate")
+    out(res)
+
+
 COMMANDS = {"status": cmd_status, "activities": cmd_activities, "sync": cmd_sync, "upload": cmd_upload,
-            "detail": cmd_detail}
+            "detail": cmd_detail, "metrics": cmd_metrics}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

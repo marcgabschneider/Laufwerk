@@ -15,6 +15,7 @@ import os from 'os';
 import path from 'path';
 import E, { Activity } from './engine';
 import { getDoc, readJson, writeJson } from './store';
+import { rebuildKnowledge } from './knowledge';
 import { loadActivities, mergeAndStore } from './activities';
 
 const HOME = os.homedir();
@@ -71,11 +72,16 @@ export function mapGarminActivity(a: any): Activity | null {
 /** Pull new activities from Garmin into garmin-mcp's DB, then into Laufwerk */
 export async function garminDownload() {
   const sync = await bridge('sync');
+  // Garmin's VO₂max, threshold, HR zones and race predictions replace Laufwerk's own estimates
+  let metricsError: string | null = null;
+  try { const { ok, ...m } = await bridge('metrics', undefined, 120_000); writeJson('garmin-metrics.json', m); }
+  catch (e: any) { metricsError = e.message; } // keep the last values
   const j = await bridge('activities', undefined, 120_000);
   const acts = (j.activities || []).map(mapGarminActivity).filter(Boolean) as Activity[];
   const added = acts.length ? mergeAndStore(acts) : 0;
+  if (!acts.length) rebuildKnowledge();
   saveState({ ...state(), lastSync: new Date().toISOString() });
-  return { added, total: acts.length, via: sync.via };
+  return { added, total: acts.length, via: sync.via, metricsError };
 }
 
 // ---------------------------------------------------------------- plan -> Garmin workouts
@@ -116,7 +122,7 @@ function planDaysAhead() {
 export function garminUploadPreview() {
   const { planDoc, today, until, days } = planDaysAhead();
   if (!planDoc?.plan) return { today, until, days: [], create: 0, unchanged: 0, remove: 0, errors: [] as any[] };
-  const zones = E.computeState(loadActivities(), getDoc('profile')?.profile ?? {}, today).zones;
+  const zones = E.computeState(loadActivities(), getDoc('profile')?.profile ?? {}, today, getDoc('garmin')).zones;
   const rp = planDoc.plan.rpPace ?? null;
   const prev = state().uploaded || {};
   const create: any[] = [], errors: any[] = [];

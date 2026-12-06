@@ -58,3 +58,41 @@ test('easy runs do not count as best efforts', () => {
   assert.ok(!ef.some(e => e.distance === 3300));
   assert.equal(ef.length, 2);
 });
+
+test('a single fast outlier does not change the estimate, a confirmed trend does', () => {
+  const today = '2026-09-28';
+  const base = [
+    { date: '2026-08-20', sport: 'run', distance: 10000, duration: 2700, name: '10k' },
+    { date: '2026-09-05', sport: 'run', distance: 5000, duration: 1300, name: '5k' }
+  ];
+  const outlier = { date: '2026-09-25', sport: 'run', distance: 10000, duration: 2400, name: 'GPS-Ausreißer' };
+  const cs = acts => E.fitCriticalSpeed(E.bestEffortsFromActivities(acts, today)).cs;
+  assert.equal(cs(base.concat(outlier)), cs(base));
+  const confirm = { date: '2026-09-27', sport: 'run', distance: 8000, duration: 1900, name: 'Tempo' };
+  assert.ok(cs(base.concat(outlier, confirm)) > cs(base) * 1.05);
+  const race = Object.assign({}, outlier, { race: true });
+  assert.ok(cs(base.concat(race)) > cs(base));
+});
+
+test('the same run from two sources is stored once, two runs on one day stay two', () => {
+  const garmin = { date: '2026-09-20', start: '2026-09-20T05:00:00.000Z', sport: 'run', distance: 10099, duration: 2939, source: 'garmin' };
+  const strava = { date: '2026-09-20', start: '2026-09-20T05:00:00.000Z', sport: 'run', distance: 10101, duration: 2941, source: 'strava-csv' };
+  assert.equal(E.mergeActivities([garmin], [strava]).added, 0);
+  const evening = Object.assign({}, garmin, { start: '2026-09-20T17:00:00.000Z' });
+  assert.equal(E.mergeActivities([garmin], [evening]).added, 1);
+});
+
+test('Garmin values replace the own estimates', () => {
+  const garmin = { vo2max: 60.2, ltSpeed: 4.2778, ltHr: 187, maxHr: 205, restHr: 46, hrZoneFloors: [102, 137, 164, 179, 189],
+    predictions: { 5000: 1090, 10000: 2214, '21097.5': 5081, 42195: 10984 }, predictionsDate: '2026-12-06' };
+  const acts = [{ date: '2026-09-20', sport: 'run', distance: 10000, duration: 2700, hr: 150 }];
+  const s = E.computeState(acts, { maxHR: 190, lthr: 160, efforts: [{ distance: 5000, time: 1500, source: 'manual' }] }, TODAY, garmin);
+  assert.equal(s.vdot, 60.2);
+  assert.equal(s.vo2Source, 'garmin');
+  assert.deepEqual(s.predictions.map(p => p.time), [1090, 2214, 5081, 10984]);
+  assert.equal(Math.round(s.zones.anchors.lt2Pace), Math.round(1000 / 4.2778)); // 3:54/km
+  assert.equal(s.zones.anchors.lthr, 187);
+  assert.deepEqual([s.zones.zones[0].hrLow, s.zones.zones[4].hrHigh, s.zones.zones[5].hrLow], [102, 205, null]);
+  assert.ok(Math.abs(1000 / s.perf.cs - 225) < 2); // CS from the 5k/10k predictions ≈ 3:45/km
+  assert.equal(E.computeState(acts, {}, TODAY).vo2Source, 'vdot'); // without Garmin: own estimates
+});

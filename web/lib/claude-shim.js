@@ -102,15 +102,9 @@
     }
   };
 
-  var user = {
-    id: function () { return mePromise.then(function (m) { return m.uid; }); },
-    isOwner: function () { return Promise.resolve(true); },
-    canEdit: function () { return Promise.resolve(true); },
-    can: function () { return Promise.resolve(true); },
-    me: function () { return mePromise.then(function (m) { return { id: m.uid, name: '', avatarUrl: '', color: '#2a78d6', email: null, isOwner: true, canEdit: true }; }); }
-  };
+  var user = { id: function () { return mePromise.then(function (m) { return m.uid; }); } };
 
-  var db = { doc: docRef, collection: function () { throw new Error('collection() not supported by the Laufwerk shim'); } };
+  var db = { doc: docRef };
   var caps = { db: db, user: user, sample: sample, downloads: downloads };
   window.claude = {
     use: function (name) { return mePromise.then(function (me) { if (name === 'sample' && !(me.ai && me.ai.active)) return null; return caps[name] || null; }, function () { return name === 'downloads' ? downloads : null; }); }

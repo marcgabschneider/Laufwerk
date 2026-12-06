@@ -7,6 +7,7 @@
  *     plan.json             aktueller Trainingsplan
  *     checkins.json         Check-ins
  *     chat.json             Coach-Verlauf
+ *     garmin-metrics.json   Leistungswerte von Garmin (VO₂max, Schwelle, HF-Zonen, Prognosen)
  *     activities/2026.json  Aktivitäten je Jahr (lesbare Objekte)
  *     imports/              Original-Importdateien (CSV/FIT/GPX)
  *     knowledge/            Markdown-Wissensbasis für die KI (automatisch erzeugt)
@@ -15,7 +16,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { ACT_FIELDS, packAct, unpackAct } from './engine';
+import E from './engine';
 
 export const DATA_DIR = path.resolve(process.cwd(), process.env.LAUFWERK_DATA_DIR || 'data');
 export const dataPath = (...p: string[]) => path.join(DATA_DIR, ...p);
@@ -36,8 +37,8 @@ export function removeFile(rel: string) { try { fs.unlinkSync(dataPath(rel)); } 
 export function writeText(rel: string, text: string) { const f = dataPath(rel); ensureDir(path.dirname(f)); fs.writeFileSync(f, text); }
 
 // ---- documents as the UI names them (see frontend/app.js save/loadStored)
-const SIMPLE: Record<string, string> = { profile: 'profile.json', plan: 'plan.json', checkins: 'checkins.json', chat: 'chat.json' };
-export const DOC_NAMES = /^(profile|plan|checkins|chat|acts-index|acts-\d{4})$/;
+const SIMPLE: Record<string, string> = { profile: 'profile.json', plan: 'plan.json', checkins: 'checkins.json', chat: 'chat.json', garmin: 'garmin-metrics.json' };
+export const DOC_NAMES = /^(profile|plan|checkins|chat|garmin|acts-index|acts-\d{4})$/;
 
 export function activityYears(): string[] {
   try { return fs.readdirSync(dataPath('activities')).filter(f => /^\d{4}\.json$/.test(f)).map(f => f.slice(0, 4)).sort(); } catch { return []; }
@@ -47,28 +48,17 @@ export function getDoc(name: string): any | null {
   if (SIMPLE[name]) return readJson(SIMPLE[name]);
   if (name === 'acts-index') return { years: activityYears() };
   const m = /^acts-(\d{4})$/.exec(name);
-  if (m) { const list = readJson<any[]>(`activities/${m[1]}.json`); return list ? { rows: list.map(packAct) } : null; }
+  if (m) { const list = readJson<any[]>(`activities/${m[1]}.json`); return list ? { rows: list.map(E.packAct) } : null; }
   return null;
 }
 export function setDoc(name: string, data: any) {
   if (SIMPLE[name]) return writeJson(SIMPLE[name], data);
   if (name === 'acts-index') return; // derived from the folder
   const m = /^acts-(\d{4})$/.exec(name);
-  if (m) return writeJson(`activities/${m[1]}.json`, (data.rows || []).map(unpackAct));
+  if (m) return writeJson(`activities/${m[1]}.json`, (data.rows || []).map(E.unpackAct));
 }
 export function deleteDoc(name: string) {
   if (SIMPLE[name]) return removeFile(SIMPLE[name]);
   const m = /^acts-(\d{4})$/.exec(name);
   if (m) removeFile(`activities/${m[1]}.json`);
 }
-
-// ---- secrets (local only, file mode 600)
-export function getSecret(key: string): string | null { return (readJson<any>('.secrets.json', {}) || {})[key] ?? (process.env[key.toUpperCase()] || null); }
-export function setSecret(key: string, value: string | null) {
-  const s = readJson<any>('.secrets.json', {}) || {};
-  if (value == null) delete s[key]; else s[key] = value;
-  writeJson('.secrets.json', s);
-  try { fs.chmodSync(dataPath('.secrets.json'), 0o600); } catch { /* windows */ }
-}
-
-export { ACT_FIELDS };

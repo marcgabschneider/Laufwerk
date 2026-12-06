@@ -147,6 +147,8 @@
    */
   function predictRace(distance, perf, weeklyKm, efforts) {
     if (!perf) return null;
+    const g = (efforts || []).find(e => e.source === 'garmin' && e.distance === distance);
+    if (g) return g.time;
     const { cs, dPrime } = perf;
     const t10 = (10000 - dPrime) / cs;
     if (distance <= 10000) return (distance - dPrime) / cs;
@@ -217,6 +219,12 @@
 
   function hrZones(profile, est, weeklyKm) {
     const max = profile.maxHR || null;
+    const f = profile.hrZoneFloors; // Garmin's 5 zone floors: used as Z1–Z5, Z6 has no HR
+    if (f && f.length === 5 && max) {
+      const r = [[f[0], f[1]], [f[1], f[2]], [f[2], f[3]], [f[3], f[4]], [f[4], max], [null, null]];
+      r.lthr = profile.lthr || f[3]; r.lt1hr = f[2];
+      return r;
+    }
     let lthr = profile.lthr || (est && est.lthr) || (max ? Math.round(max * 0.89) : null);
     if (!lthr) return null;
     const vf = clamp(((weeklyKm || 30) - 20) / 80, 0, 1);
@@ -838,7 +846,14 @@
     return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : p[0];
   }
 
-  function actKey(a) { return `${a.date}|${Math.round(a.distance / 200)}|${Math.round(a.duration / 120)}`; }
+  /** Same run from two sources (Garmin, Strava, FIT …): same day and sport, distance within 3 %,
+   *  duration within 5 %, start no more than 3 h apart (Strava CSV times may be off by the UTC offset). */
+  function sameActivity(a, b) {
+    if (a.date !== b.date || a.sport !== b.sport) return false;
+    if (a.start && b.start && Math.abs(Date.parse(a.start) - Date.parse(b.start)) > 3 * 3600000) return false;
+    return Math.abs((a.distance || 0) - (b.distance || 0)) <= 0.03 * Math.max(a.distance || 0, b.distance || 0) &&
+      Math.abs(a.duration - b.duration) <= 0.05 * Math.max(a.duration, b.duration);
+  }
 
   function importCsv(text) {
     const rows = parseCSV(text);
@@ -985,11 +1000,20 @@
     return { date: isoDate(start), start: start.toISOString(), sport: sportOf(type), name, distance: dist, duration: times.length > 1 ? (times[times.length - 1] - times[0]) / 1000 : 0, hr: hrs.length ? Math.round(mean(hrs)) : null, maxHr: hrs.length ? Math.max.apply(null, hrs) : null, race: false, source: 'gpx' };
   }
 
+  /** Compact row format for stored activities (server files and UI share it) */
+  const ACT_FIELDS = ['date', 'sport', 'distance', 'duration', 'hr', 'maxHr', 'race', 'name', 'source', 'start'];
+  function packAct(a) { return ACT_FIELDS.map(k => k === 'distance' || k === 'duration' ? Math.round(a[k] || 0) : a[k] == null ? null : a[k]); }
+  function unpackAct(r) { const a = {}; ACT_FIELDS.forEach((k, i) => { a[k] = r[i]; }); return a; }
+
   function mergeActivities(existing, incoming) {
-    const seen = new Set(existing.map(actKey));
+    const byDate = {};
+    existing.forEach(a => { (byDate[a.date] = byDate[a.date] || []).push(a); });
     let added = 0;
     const out = existing.slice();
-    incoming.forEach(a => { const k = actKey(a); if (!seen.has(k) && a.duration > 0) { seen.add(k); out.push(a); added++; } });
+    incoming.forEach(a => {
+      const day = byDate[a.date] = byDate[a.date] || [];
+      if (a.duration > 0 && !day.some(b => sameActivity(a, b))) { day.push(a); out.push(a); added++; }
+    });
     out.sort((a, b) => (a.start || a.date) < (b.start || b.date) ? -1 : 1);
     return { activities: out, added };
   }
@@ -998,17 +1022,28 @@
   function bestEffortsFromActivities(activities, today, days = 120) {
     const from = addDays(today || new Date(), -days);
     const buckets = [[1500, 3500], [3500, 7000], [7000, 12000], [12000, 25000], [25000, 45000]];
+    const eq = e => e.time * Math.pow(10000 / e.distance, 1.06); // Riegel-equivalent 10 km time
+    const confirmFrom = addDays(from, -42); // older runs cannot confirm anything in the window
+    const runs = activities.filter(a => a.sport === 'run' && a.distance >= 1500 && a.distance < 45000 && a.duration > 0 && parseDate(a.date) >= confirmFrom)
+      .map(a => ({ a, t: eq({ time: a.duration, distance: a.distance }) }));
+    // Trend instead of outliers: a run only counts as a performance marker when it is a race
+    // or another run on a different day within ±6 weeks reached at least a similar level
+    // (equivalent 10 km time no more than 2 % slower). A single unusually fast run
+    // (GPS error, downhill, tailwind) therefore moves nothing until it is confirmed.
+    const confirmed = r => r.a.race || runs.some(o => o.a.date !== r.a.date &&
+      Math.abs(daysBetween(o.a.date, r.a.date)) <= 42 && o.t <= r.t * 1.02);
+    const inWindow = runs.filter(r => parseDate(r.a.date) >= from);
+    const pool = inWindow.filter(confirmed);
+    const use = pool.length ? pool : inWindow; // too little data to confirm anything: use what exists
     const out = [];
     buckets.forEach(([lo, hi]) => {
-      const c = activities.filter(a => a.sport === 'run' && a.distance >= lo && a.distance < hi && parseDate(a.date) >= from && a.duration > 0)
-        .sort((a, b) => (b.distance / b.duration) - (a.distance / a.duration))[0];
-      if (c) out.push({ distance: c.distance, time: c.duration, date: c.date, source: 'activity' });
+      const c = use.filter(r => r.a.distance >= lo && r.a.distance < hi).sort((x, y) => x.t - y.t)[0];
+      if (c) out.push({ distance: c.a.distance, time: c.a.duration, date: c.a.date, source: 'activity' });
     });
     // Only near-maximal efforts describe performance: an easy 3 km run is the "fastest"
     // in its bucket when no hard short effort exists and would drag CS down.
-    // Compare via Riegel-equivalent 10 km time and keep efforts within 6 % of the best.
+    // Keep efforts within 6 % of the best equivalent time.
     if (out.length > 1) {
-      const eq = e => e.time * Math.pow(10000 / e.distance, 1.06);
       const best = Math.min.apply(null, out.map(eq));
       return out.filter(e => eq(e) <= best * 1.06);
     }
@@ -1031,10 +1066,27 @@
     return { score: s, level, advice, why };
   }
 
-  /** One call that derives everything the UI needs from raw data */
-  function computeState(activities, profile, today) {
+  /** Garmin's values (web/scripts/garmin_bridge.py metrics) replace the engine's own estimates:
+   *  threshold pace and HR, max/rest HR, HR zones, race predictions (which then define CS and
+   *  through it the pace zones) and VO2max. */
+  function applyGarmin(profile, g) {
+    const p = Object.assign({}, profile);
+    if (g.ltSpeed) p.lt2Pace = speedToPace(g.ltSpeed);
+    if (g.ltHr) p.lthr = g.ltHr;
+    if (g.maxHr) p.maxHR = g.maxHr;
+    if (g.restHr) p.restHR = g.restHr;
+    if (g.hrZoneFloors) p.hrZoneFloors = g.hrZoneFloors;
+    const efforts = Object.keys(g.predictions || {}).filter(d => g.predictions[d] > 0)
+      .map(d => ({ distance: +d, time: g.predictions[d], date: g.predictionsDate || null, source: 'garmin' }));
+    return { profile: p, efforts };
+  }
+
+  /** One call that derives everything the UI needs from raw data; garmin = optional Garmin metrics */
+  function computeState(activities, profile, today, garmin) {
     today = isoDate(today || new Date());
-    const efforts = (profile.efforts || []).concat(bestEffortsFromActivities(activities, today));
+    const gm = garmin ? applyGarmin(profile, garmin) : null;
+    if (gm) profile = gm.profile;
+    const efforts = gm && gm.efforts.length ? gm.efforts : (profile.efforts || []).concat(bestEffortsFromActivities(activities, today));
     const perf = fitCriticalSpeed(efforts);
     const w = weeklySeries(activities, today, 12);
     const kmAvg4 = mean(w.slice(-4).map(x => x.km));
@@ -1046,7 +1098,9 @@
     const analysis = analyzeHistory(activities, profile, perf, today, zones);
     const dist = zones ? intensityDistribution(activities, zones, today, 28) : null;
     const predictions = perf ? [5000, 10000, 21097.5, 42195].map(d => ({ distance: d, time: predictRace(d, perf, volForZones, efforts) })) : [];
-    return { today, perf, efforts, zones, series, metrics, analysis, dist, predictions, weekly: weeklySeries(activities, today, 16), lthrEst, vdot: efforts.length ? Math.max.apply(null, efforts.map(e => vdot(e.distance, e.time))) : null };
+    return { today, perf, efforts, zones, series, metrics, analysis, dist, predictions, weekly: weeklySeries(activities, today, 16), lthrEst,
+      vdot: garmin && garmin.vo2max ? garmin.vo2max : efforts.length ? Math.max.apply(null, efforts.map(e => vdot(e.distance, e.time))) : null,
+      vo2Source: garmin && garmin.vo2max ? 'garmin' : 'vdot', garmin: garmin || null };
   }
 
   const api = {
@@ -1060,7 +1114,7 @@
     parseWorkout, validateDsl, resolveTarget, estimateWorkout, describeWorkout,
     annotatePlan, planDayByDate,
     fitCrc, encodeFitWorkout, encodeZwo, encodeIcs, zip, crc32, exportBundle, safeName,
-    parseCSV, importCsv, decodeFitActivity, importGpx, mergeActivities, bestEffortsFromActivities, sportOf,
+    parseCSV, importCsv, decodeFitActivity, importGpx, mergeActivities, ACT_FIELDS, packAct, unpackAct, bestEffortsFromActivities, sportOf,
     readiness
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

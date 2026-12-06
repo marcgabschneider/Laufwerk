@@ -39,7 +39,8 @@ export function rebuildKnowledge() {
   const plan = getDoc('plan')?.plan ?? null;
   const checkins: any[] = getDoc('checkins')?.items ?? [];
   const today = E.isoDate(new Date());
-  const st = E.computeState(acts, profile, today);
+  const garmin = getDoc('garmin');
+  const st = E.computeState(acts, profile, today, garmin);
   const z = st.zones, m = st.metrics, an = st.analysis;
 
   // form.md
@@ -50,19 +51,21 @@ export function rebuildKnowledge() {
   const bmi = profile.heightCm && profile.weightKg ? profile.weightKg / Math.pow(profile.heightCm / 100, 2) : null;
   form += '## Nutzerprofil\n\n'
     + `- Name: ${profile.name || '–'}\n- Alter: ${profile.age ? profile.age + ' Jahre' : 'unbekannt'}\n- Größe: ${profile.heightCm ? profile.heightCm + ' cm' : 'unbekannt'}, Gewicht: ${profile.weightKg ? profile.weightKg + ' kg' : 'unbekannt'}${bmi ? `, BMI ${f1(bmi, 1)} (berechnet)` : ''}\n`
-    + `- Max-HF: ${profile.maxHR ? profile.maxHR + ' (Angabe)' : 'nicht angegeben'}${measuredMax ? `; höchster gemessener Wert in den Aktivitäten: ${measuredMax}` : ''}${profile.age ? `; Altersformel Tanaka: ${Math.round(208 - 0.7 * profile.age)} (geschätzt)` : ''}\n`
-    + `- Ruhe-HF: ${profile.restHR ? profile.restHR + ' (Angabe)' : 'unbekannt'}\n`
+    + `- Max-HF: ${garmin?.maxHr ? garmin.maxHr + ' (Garmin)' : profile.maxHR ? profile.maxHR + ' (Angabe)' : 'nicht angegeben'}${measuredMax ? `; höchster gemessener Wert in den Aktivitäten: ${measuredMax}` : ''}${profile.age ? `; Altersformel Tanaka: ${Math.round(208 - 0.7 * profile.age)} (geschätzt)` : ''}\n`
+    + `- Ruhe-HF: ${garmin?.restHr ? garmin.restHr + ' (Garmin)' : profile.restHR ? profile.restHR + ' (Angabe)' : 'unbekannt'}\n`
     + `- Lauftage/Woche: ${profile.daysPerWeek || 'nicht festgelegt'}, bevorzugter Tag für den langen Lauf: ${DOW[profile.longRunDay ?? 6]}\n`
     + `- Zeit pro Wochentag: ${Array.isArray(profile.availability) ? profile.availability.map((v: string, i: number) => `${DOW[i]} ${AV[v] || 'flexibel'}`).join(', ') : 'nicht angegeben'}\n`
     + `- Durchschnitt: ${f1(an.kmWeekAvg4)} km/Woche (4 Wo.), ${f1(an.kmWeekAvg12)} km/Woche (12 Wo.), ${f1(an.runsPerWeek8 ?? 0, 1)} Läufe/Woche (8 Wo.)\n\n`;
   if (!st.perf) form += 'Noch keine Leistungsdaten (keine Bestleistung, keine schnellen Läufe).\n';
   else {
-    form += `## Leistungswerte\n\n- VO₂max-Schätzung (VDOT nach Daniels): ${f1(st.vdot, 1)}\n- Kritische Geschwindigkeit (CS): ${E.fmtPace(1000 / st.perf.cs)}/km\n- D′ (anaerobe Reserve über CS): ${f1(st.perf.dPrime)} m\n- Alle Leistungswerte sind aus Bestleistungen und Läufen berechnet bzw. geschätzt, nicht im Labor gemessen.\n`;
+    form += garmin
+      ? `## Leistungswerte\n\n- Quelle: Garmin (Uhr/Garmin Connect, abgerufen ${String(garmin.fetchedAt || '').slice(0, 10)}): VO₂max, Laktatschwelle (Pace und HF), Max-/Ruhe-HF, HF-Zonen und Wettkampfprognosen. Pace-Zonen und CS berechnet Laufwerk daraus.\n- VO₂max (Garmin): ${f1(garmin.vo2max, 1)}${garmin.vo2maxDate ? ` (Stand ${garmin.vo2maxDate})` : ''}\n${garmin.ltDate ? `- Laktatschwelle zuletzt von Garmin bestimmt am ${garmin.ltDate}\n` : ''}- Kritische Geschwindigkeit (CS, aus Garmin-Prognosen): ${E.fmtPace(1000 / st.perf.cs)}/km\n- D′ (anaerobe Reserve über CS): ${f1(st.perf.dPrime)} m\n`
+      : `## Leistungswerte\n\n- VO₂max-Schätzung (VDOT nach Daniels): ${f1(st.vdot, 1)}\n- Kritische Geschwindigkeit (CS): ${E.fmtPace(1000 / st.perf.cs)}/km\n- D′ (anaerobe Reserve über CS): ${f1(st.perf.dPrime)} m\n- Alle Leistungswerte sind aus Bestleistungen und Läufen berechnet bzw. geschätzt, nicht im Labor gemessen.\n`;
     if (z) form += `- LT1 (aerobe Schwelle): ${E.fmtPace(z.anchors.lt1Pace)}/km${z.anchors.lt1hr ? `, ca. ${z.anchors.lt1hr} bpm` : ''}\n- LT2 (anaerobe Schwelle): ${E.fmtPace(z.anchors.lt2Pace)}/km${z.anchors.lthr ? `, LTHR ${z.anchors.lthr} bpm` : ''}\n- LT1 liegt bei ${f1(z.anchors.lt1Fraction * 100)} % von CS\n`;
     form += '\n';
     if (z) form += '## Trainingszonen (Pace und Herzfrequenz)\n\n| Zone | Name | Pace /km | HF |\n|---|---|---|---|\n' + z.zones.map((q: any) => `| ${q.id} | ${q.name} | ${q.paceSlow ? E.fmtPace(q.paceFast) + '–' + E.fmtPace(q.paceSlow) : 'langsamer als ' + E.fmtPace(q.paceFast)} | ${q.hrLow ? q.hrLow + '–' + q.hrHigh : '–'} |`).join('\n') + '\n\n';
     form += '## Wettkampfprognosen\n\n' + st.predictions.map((p: any) => `- ${E.distLabel(p.distance)}: ${E.fmtTime(p.time)} (${E.fmtPace(p.time / (p.distance / 1000))}/km)`).join('\n') + '\n\n';
-    form += '## Bestleistungen (Grundlage der Werte)\n\n' + st.efforts.map((e: any) => `- ${e.date || '–'}: ${E.distLabel(e.distance)} in ${E.fmtTime(e.time)} (${e.source === 'activity' ? 'aus Aktivitäten' : 'manuell'})`).join('\n') + '\n';
+    form += '## Bestleistungen (Grundlage der Werte)\n\n' + st.efforts.map((e: any) => `- ${e.date || '–'}: ${E.distLabel(e.distance)} in ${E.fmtTime(e.time)} (${e.source === 'activity' ? 'aus Aktivitäten' : e.source === 'garmin' ? 'Garmin-Prognose' : 'manuell'})`).join('\n') + '\n';
   }
   // belastung.md
   const last7 = acts.filter(a => a.date > E.isoDate(E.addDays(today, -7)) && a.date <= today);

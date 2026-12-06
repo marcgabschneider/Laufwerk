@@ -14,7 +14,7 @@ export function mergeAndStore(incoming: Activity[]) {
   const byYear: Record<string, Activity[]> = {};
   activities.forEach((a: Activity) => { (byYear[a.date.slice(0, 4)] ||= []).push(a); });
   for (const [y, list] of Object.entries(byYear)) writeJson(`activities/${y}.json`, list);
-  if (!getDoc('profile')) setDoc('profile', { profile: { daysPerWeek: 5, longRunDay: 6, efforts: [], history: [] }, isDemo: false, updatedAt: new Date().toISOString() });
+  if (!getDoc('profile')) setDoc('profile', { profile: { daysPerWeek: 5, longRunDay: 6, efforts: [], history: [] }, updatedAt: new Date().toISOString() });
   rebuildKnowledge();
   return added as number;
 }
