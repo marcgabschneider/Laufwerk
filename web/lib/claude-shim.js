@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   var mePromise = fetch('/api/me', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (me) {
-    window.LAUFWERK_SERVER = { connections: me.connections || {}, available: me.available || {}, ai: me.ai || {}, dataDir: me.dataDir || '' };
+    window.LAUFWERK_SERVER = { connections: me.connections || {}, available: me.available || {}, ai: me.ai || {}, dataDir: me.dataDir || '', problems: me.problems || [], account: me.account || null };
     return me;
   });
 
@@ -58,7 +58,7 @@
       if (opts.signal && opts.signal.aborted) return Promise.reject({ code: 'cancelled', message: 'aborted', text: all || undefined });
       return fetch('/api/ai', {
         method: 'POST', signal: opts.signal, headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode: opts.mode || 'general', messages: messages, tools: tools, tier: opts.modelTier || 'default', json: !!opts._json, lastRound: n >= 5 })
+        body: JSON.stringify({ mode: opts.mode || 'general', messages: messages, tools: tools, tier: opts.modelTier || 'default', json: !!opts._json, web: !!opts.web, lastRound: n >= 5 })
       }).then(function (r) {
         return r.json().then(function (j) {
           if (!r.ok) throw { code: r.status === 429 ? 'rate_limited' : 'upstream_error', message: j.error || ('HTTP ' + r.status), text: all || undefined };

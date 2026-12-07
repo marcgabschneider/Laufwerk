@@ -6,7 +6,8 @@ import path from 'path';
 
 test('Garmin upload replaces changed days, removes dropped days, keeps unchanged ones', async () => {
   process.env.LAUFWERK_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lw-'));
-  const { setDoc, writeJson } = await import('../lib/store');
+  const { setDoc, writeJson, runAs } = await import('../lib/store');
+  await runAs('t', async () => {
   const { garminUploadPreview } = await import('../lib/garmin');
   const E = (await import('../lib/engine')).default;
   const day = (n: number) => E.isoDate(E.addDays(new Date(), n));
@@ -23,4 +24,5 @@ test('Garmin upload replaces changed days, removes dropped days, keeps unchanged
   assert.equal(p.unchanged, 1);
   assert.deepEqual(p._create.map((c: any) => c.date), [day(2)]);
   assert.deepEqual(p._remove.map((r: any) => r.workout_id).sort(), [101, 102]);
+});
 });

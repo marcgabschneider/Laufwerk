@@ -104,14 +104,35 @@ Beim ersten Start: Node.js einrichten (falls nötig), KI auswählen, Pakete inst
 | `GARMIN_UPLOAD_DAYS` | Tage ab heute, die an Garmin gesendet werden (Standard 14) |
 | `LAUFWERK_DATA_DIR` | Datenordner (Standard `web/data`) |
 
+Websuche beim Plan erstellen: Findet der Planer keinen Plan im eingebauten Katalog (laufszene.de, 10 km, Halbmarathon, Marathon), sucht die KI selbst im Web. Das geht mit `claude-cli`, `anthropic` (Websuche und Web-Fetch müssen in der Anthropic Console für die Organisation erlaubt sein), OpenAI (`https://api.openai.com/v1`) und Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`, gleicher Schlüssel). Lokale Modelle und andere Endpunkte haben keine Websuche; dann entsteht der Plan frei.
+
 Die Prompts für Coach und Planer liegen in `web/prompts/` und können angepasst werden.
 
 ## Daten und Datenschutz
 
-- Alle Trainingsdaten, Profil, Plan und Chat liegen lokal in `web/data/` (nicht im Git).
+- Alle Trainingsdaten, Profil, Plan und Chat liegen lokal in `web/data/users/<id>/` (nicht im Git) als Markdown-Notizen: ein Obsidian-Vault (siehe unten).
 - Garmin-Daten und das Login-Token verwaltet garmin-mcp in seinem eigenen Ordner.
 - Für Coach und Planer werden Zusammenfassungen deiner Trainingsdaten an die gewählte KI geschickt (bei Claude/OpenAI also an deren Server). Mit einem lokalen Modell bleibt alles auf dem Rechner.
 - Backup: Ordner `web/data/` kopieren.
+
+### Vault (Obsidian) und mehrere Nutzer
+
+Jeder Nutzer hat einen Vault `web/data/users/<id>/` (lokal ohne Konten: `users/local/`). Du kannst ihn in Obsidian als Vault öffnen: `Profil`, `Leistung`, `Belastung`, `Historie`, `Plan` mit Wochen, `Check-ins/`, `Coach/`, `Training/` (jede Aktivität, dazu `Wochen/`) und `Wettkämpfe/`, verbunden über Wikilinks (Graph-Ansicht).
+
+- Das Frontmatter ist die Quelle der Wahrheit: Werte dort (z. B. Max-HF in `Profil.md`) kannst du von Hand ändern, Laufwerk übernimmt sie beim nächsten Laden. Eigener Text gehört unter `## Notizen` am Ende einer Notiz, er bleibt erhalten.
+- Notizen mit `erzeugt: true` (Belastung, Historie, Wochen, Wettkämpfe, Konto) berechnet Laufwerk neu, Änderungen daran werden überschrieben. Ist das Frontmatter einer Notiz kaputt, wird sie übersprungen, in den Einstellungen gemeldet und nicht überschrieben.
+- Gleichzeitig in der App und in Obsidian dieselbe Notiz zu ändern ist nicht abgesichert: wer zuletzt speichert, gewinnt.
+- Alte JSON-Daten übernimmt Laufwerk beim ersten Start in `users/local/` und legt eine Sicherung in `web/data/sicherung-<Datum>/` an.
+- In den Einstellungen lädt jeder Nutzer seinen Vault als ZIP herunter.
+
+Anmeldung: Laufwerk verlangt beim Öffnen immer E-Mail und Passwort (mind. 10 Zeichen), auch lokal. Der Browser merkt sich die Anmeldung 30 Tage. Wer sich mit einer neuen E-Mail registriert, startet mit leerem Laufwerk und verbindet danach Garmin über den Button „Mit Garmin verbinden“ (Garmin-E-Mail, Passwort und ggf. Zwei-Faktor-Code; gespeichert wird nur das Login-Token, nicht das Passwort). Das erste Konto wird Betreiber und übernimmt deine bisherigen Daten. Nach 5 Fehlversuchen in 15 Minuten ist die Anmeldung 15 Minuten gesperrt.
+
+Gehosteter Betrieb für mehrere Nutzer:
+
+1. Hostnamen freigeben: `LAUFWERK_HOSTS=lauf.example.de` (kommagetrennt), und per HTTPS-Proxy (z. B. Caddy, nginx) mit `X-Forwarded-Proto` ausliefern; dann bekommt das Sitzungs-Cookie `Secure`.
+2. Registrierung ist offen. Mit `LAUFWERK_SIGNUP=invite` geht es nur per Einladung: `cd web && LAUFWERK_URL=https://lauf.example.de npm run nutzer -- einladen name@example.de` (Link einmalig, 7 Tage gültig; braucht die Entwicklungsabhängigkeit `tsx`). Eine Einladung für eine bekannte E-Mail setzt das Passwort neu, der Vault bleibt.
+
+Einschränkungen: Die Garmin-Anbindung nutzt die inoffizielle Anmeldung von garmin-mcp (Garmin bietet für private Apps keine Weiterleitung mit „Autorisieren“-Knopf). Alle Nutzer verwenden die KI-Einstellung des Servers, bei `claude-cli` also das Abo des Betreibers. Bei offener Registrierung kann sich jeder, der die Adresse kennt, registrieren und diese KI nutzen.
 
 ## Projektstruktur
 

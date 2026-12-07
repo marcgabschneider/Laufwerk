@@ -14,7 +14,7 @@ import path from 'path';
 export type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: any } | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean };
 export type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
 export type Tool = { name: string; description: string; input_schema: any };
-export type ChatReq = { system: string; messages: Msg[]; tools?: Tool[]; maxTokens: number; json: boolean; quick?: boolean };
+export type ChatReq = { system: string; messages: Msg[]; tools?: Tool[]; maxTokens: number; json: boolean; quick?: boolean; web?: boolean };
 export type ChatRes = { content: Block[]; stop_reason: 'end_turn' | 'tool_use' | 'max_tokens' };
 
 export class LlmError extends Error { constructor(msg: string, public status = 502) { super(msg); } }
@@ -38,6 +38,9 @@ export function llmConfig() {
   } as const;
 }
 export const llmReady = () => { const c = llmConfig(); if (c.style === 'claude-cli') return fs.existsSync(CLAUDE_BIN); return !!(c.model && (c.key || /localhost|127\.0\.0\.1/.test(c.base))); };
+
+/** Provider has built-in web search: Claude (Abo/API), OpenAI, Gemini; not local or other OpenAI-compatible endpoints */
+export const webSupported = () => { const c = llmConfig(); return c.style !== 'openai' || /api\.openai\.com|generativelanguage\.googleapis\.com/.test(c.base); };
 
 const blocks = (c: string | Block[]): Block[] => typeof c === 'string' ? [{ type: 'text', text: c }] : c;
 
@@ -85,11 +88,35 @@ async function chatAnthropic(c: ReturnType<typeof llmConfig>, model: string, req
   }
   const body: any = { model, max_tokens: req.maxTokens, system: req.system, messages: msgs };
   if (req.tools?.length) body.tools = req.tools;
-  const j = await post(`${c.base}/messages`, { 'x-api-key': c.key, 'anthropic-version': '2023-06-01' }, body);
+  if (req.web) body.tools = [...(body.tools || []), { type: 'web_search_20260318', name: 'web_search', max_uses: 5 }, { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: 5 }];
+  let j = await post(`${c.base}/messages`, { 'x-api-key': c.key, 'anthropic-version': '2023-06-01' }, body);
+  // server tools may pause a long turn: send the partial answer back so the server continues
+  for (let i = 0; j.stop_reason === 'pause_turn' && i < 5; i++) {
+    body.messages = [...msgs, { role: 'assistant', content: j.content }];
+    j = await post(`${c.base}/messages`, { 'x-api-key': c.key, 'anthropic-version': '2023-06-01' }, body);
+  }
+  if (req.web) return { content: [{ type: 'text', text: (j.content || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('') }], stop_reason: 'end_turn' };
   return {
     content: (j.content || []).filter((b: any) => b.type === 'text' || b.type === 'tool_use'),
     stop_reason: j.stop_reason === 'tool_use' ? 'tool_use' : j.stop_reason === 'max_tokens' ? 'max_tokens' : 'end_turn'
   };
+}
+
+/** Web search call for OpenAI (Responses API) and Gemini (native API); text in, text out, no client tools */
+async function chatWeb(c: ReturnType<typeof llmConfig>, model: string, req: ChatReq): Promise<ChatRes> {
+  const input = transcript(req.messages);
+  let text: string;
+  if (/generativelanguage\.googleapis\.com/.test(c.base)) {
+    const base = c.base.replace(/\/openai$/, '');
+    const j = await post(`${base}/models/${model.replace(/^models\//, '')}:generateContent`, { 'x-goog-api-key': c.key }, {
+      systemInstruction: { parts: [{ text: req.system }] }, contents: [{ role: 'user', parts: [{ text: input }] }], tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: req.maxTokens }
+    });
+    text = (j.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join('');
+  } else {
+    const j = await post(`${c.base}/responses`, { authorization: `Bearer ${c.key}` }, { model, instructions: req.system, input, tools: [{ type: 'web_search' }], max_output_tokens: req.maxTokens });
+    text = (j.output || []).filter((o: any) => o.type === 'message').flatMap((o: any) => o.content || []).filter((b: any) => b.type === 'output_text').map((b: any) => b.text).join('');
+  }
+  return { content: [{ type: 'text', text }], stop_reason: 'end_turn' };
 }
 
 // ---------------------------------------------------------------- Claude-Code-CLI
@@ -133,7 +160,7 @@ async function chatClaudeCli(model: string, req: ChatReq): Promise<ChatRes> {
     system += '\n\nTOOLS\nDu kannst diese Funktionen aufrufen, indem du sie in "tool_calls" einträgst (name + input nach Schema). Die Ergebnisse bekommst du in der nächsten Runde als „Tool-Ergebnis“. Rufe nur Tools auf, wenn nötig; wenn du fertig bist, lass "tool_calls" leer und schreibe deine Antwort an den Athleten in "text".\n'
       + tools.map(t => `- ${t.name}: ${t.description}\n  Schema: ${JSON.stringify(t.input_schema)}`).join('\n');
   }
-  const args = ['-p', '--output-format', 'json', '--model', model, '--tools', '', '--system-prompt', system,
+  const args = ['-p', '--output-format', 'json', '--model', model, '--tools', req.web ? 'WebSearch,WebFetch' : '', ...(req.web ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--system-prompt', system,
     '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands'];
   if (tools.length) args.push('--json-schema', TOOL_SCHEMA);
   const j = await runClaude(args, transcript(req.messages) + (req.json ? '' : '\n\n### Deine Antwort als Coach:'), req.json ? 600_000 : 240_000);
@@ -150,7 +177,8 @@ export async function chat(req: ChatReq): Promise<ChatRes> {
   if (!llmReady()) throw new LlmError('KI nicht konfiguriert (LLM_MODEL / LLM_API_KEY in .env.local)', 400);
   const model = req.quick && c.quickModel ? c.quickModel : c.model;
   if (c.style === 'claude-cli') return chatClaudeCli(model, req);
-  return c.style === 'anthropic' ? chatAnthropic(c, model, req) : chatOpenAI(c, model, req);
+  if (c.style === 'anthropic') return chatAnthropic(c, model, req);
+  return req.web && webSupported() ? chatWeb(c, model, req) : chatOpenAI(c, model, req);
 }
 
 /** OpenAI-compatible /embeddings; returns null when no embedding model is configured */

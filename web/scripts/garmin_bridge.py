@@ -332,7 +332,25 @@ def cmd_metrics() -> None:
     out(res)
 
 
-COMMANDS = {"status": cmd_status, "activities": cmd_activities, "sync": cmd_sync, "upload": cmd_upload,
+def cmd_login() -> None:
+    """First line of stdin: {"email","password"}. Prints {"mfa": true} on its own line and waits for the code on stdin."""
+    from garmin_mcp.config import Backend, get_settings
+    from garmin_mcp.garmin import auth
+
+    creds = json.loads(sys.stdin.readline())
+    s = get_settings()
+    s.ensure_dirs()
+
+    def mfa() -> str:
+        sys.stdout.write(json.dumps({"mfa": True}) + "\n")
+        sys.stdout.flush()
+        return sys.stdin.readline().strip()
+
+    profile = auth.login(Backend.CFFI, s, email=creds["email"], password=creds["password"], mfa_prompt=mfa)
+    out({"ok": True, "profile": profile})
+
+
+COMMANDS = {"login": cmd_login, "status": cmd_status, "activities": cmd_activities, "sync": cmd_sync, "upload": cmd_upload,
             "detail": cmd_detail, "metrics": cmd_metrics}
 
 if __name__ == "__main__":

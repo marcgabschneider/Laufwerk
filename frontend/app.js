@@ -73,6 +73,7 @@ function save(what) {
   all.forEach(w => {
     if (w === 'profile') queueWrite('profile', () => userDoc('profile').set({ profile: S.profile, updatedAt: new Date().toISOString() }));
     if (w === 'plan') queueWrite('plan', () => S.plan ? userDoc('plan').set({ plan: S.plan }) : userDoc('plan').delete());
+    if (w === 'vorlage') queueWrite('vorlage', () => S.vorlage ? userDoc('vorlage').set(S.vorlage) : userDoc('vorlage').delete());
     if (w === 'checkins') queueWrite('checkins', () => userDoc('checkins').set({ items: S.checkins.slice(-120) }));
     if (w === 'chat') queueWrite('chat', () => userDoc('chat').set(chatDoc()));
     if (w === 'activities') {
@@ -300,10 +301,10 @@ function viewHeute() {
   return `${S.syncing ? '<div class="banner"><p><span class="spin"></span> Trainingshistorie wird geladen …</p></div>' : ''}
     ${readinessCard}
     ${hero}
+    ${metrics}
     <div class="grid g2">${weekCard}${distCard}</div>
     ${fitChart}
-    <div class="grid g2">${perfCard}${zoneCard}</div>
-    ${metrics}`;
+    <div class="grid g2">${perfCard}${zoneCard}</div>`;
 }
 
 function onboardingHtml() {
@@ -311,6 +312,7 @@ function onboardingHtml() {
   if (S.syncing) return `<section class="card stack" style="gap:12px;padding:24px"><h2><span class="spin"></span> Trainingshistorie wird geladen</h2></section>`;
   return `<section class="card stack" style="gap:16px;padding:24px"><span class="eyebrow">Start</span><h2>Trainingshistorie verbinden</h2>
     <div class="grid g3">
+      ${sv && c.garminCanConnect ? gmConnectHtml() : ''}
       ${sv && c.garmin ? `<div class="stack"><b>Garmin</b><button class="btn primary" data-act="gm-sync" ${GM.busy ? 'disabled' : ''}>${GM.busy ? '<span class="spin"></span> lädt …' : 'Synchronisieren'}</button></div>` : ''}
       <div class="stack"><b>Dateien</b><button class="btn" data-act="goto" data-tab="daten">Importieren</button></div>
       <div class="stack"><b>Bestleistung</b><button class="btn" data-act="goto" data-tab="daten">Eintragen</button></div>
@@ -356,7 +358,8 @@ function viewPlan() {
   const weeks = P.weeks.map((w, i) => ({ w, i })).filter(({ w, i }) => W.showPast || i >= curIdx || curIdx < 0);
   const hiddenCount = P.weeks.length - weeks.length;
   return `<section class="card"><div class="card-h"><div class="stack" style="gap:4px"><span class="eyebrow">${P.source === 'ai' ? 'Plan · KI-Feinschliff' : 'Plan · Engine'}${P.modeLabel ? ' · ' + esc(P.modeLabel) : ''} · erstellt ${esc(fmtDate(P.createdAt.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' }))}</span>
-    <h2>${esc(P.goal.name)} · ${esc(fmtDate(P.goal.raceDate, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }))}</h2></div>
+    <h2>${esc(P.goal.name)} · ${esc(fmtDate(P.goal.raceDate, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }))}</h2>
+    ${P.template ? (/^https?:\/\//.test(P.template.url || '') ? `<a class="small" href="${esc(P.template.url)}" target="_blank" rel="noopener">${esc(P.template.title)}</a>` : `<span class="small">${esc(P.template.title)}</span>`) : ''}</div>
     <div class="row"><button class="btn primary" data-act="export-plan" ${CAP.downloads ? '' : 'disabled'}>Ganzen Plan exportieren</button>
     ${W.confirmNew ? `<button class="btn danger" data-act="new-plan-yes">Plan wirklich verwerfen</button><button class="btn ghost" data-act="new-plan-no">Abbrechen</button>` : `<button class="btn" data-act="new-plan">Neuer Plan</button>`}</div></div>
     <div class="metrics" style="margin-bottom:14px">
@@ -545,9 +548,7 @@ function wizardHtml() {
       <label class="f">Planstart<input type="date" id="w-start" data-w="start" value="${esc(W.start)}"></label>
       <label class="f">Name (optional)<input type="text" id="w-name" data-w="name" placeholder="z. B. Nikolauslauf" value="${esc(W.name)}"></label>
     </div>
-    ${W.target.trim() ? `<p class="small muted">Mit Zielzeit richtet sich der Plan nach dem Ziel${pred ? ` (Prognose heute ${E.fmtTime(pred)})` : ''}. Ohne Zielzeit wählst du einen Modus.</p>` : `<div class="stack" style="gap:6px"><span class="f" style="font-size:.85rem;color:var(--ink-2);font-weight:500">Modus</span>
-      <div class="seg" role="group" aria-label="Modus">${Object.entries(MODE_INFO).map(([k, v]) => `<button type="button" data-act="w-mode" data-mode="${k}" aria-pressed="${W.mode === k}">${v[0]}</button>`).join('')}</div>
-      <span class="small muted">${esc(MODE_INFO[W.mode][1])}</span></div>`}
+    ${W.target.trim() ? '' : '<p class="small muted">Ohne Zielzeit schlägt die KI eine vor.</p>'}
     <div class="fgrid">
       <label class="f">Lauftage pro Woche (optional)<select id="p-days" data-p="daysPerWeek">${opt('', 'Automatisch', S.profile.daysPerWeek || '')}${[3, 4, 5, 6, 7].map(n => opt(n, n + ' Tage', S.profile.daysPerWeek)).join('')}</select></label>
       <label class="f">Langer Lauf am<select id="p-long" data-p="longRunDay">${DOW_LONG.map((d, i) => opt(i, d, S.profile.longRunDay)).join('')}</select></label>
@@ -558,8 +559,12 @@ function wizardHtml() {
     <label class="f">Wünsche (optional)<textarea id="w-wish" data-w="wish" placeholder="z. B. Intervalle lieber auf der Bahn, 20.–27.11. Urlaub ohne Laufen, mittwochs Lauftreff">${esc(W.wish)}</textarea></label>
     ${CAP.sample ? '' : '<p class="small muted">Keine KI verbunden – Pläne werden von der KI erstellt.</p>'}
     ${err ? `<p class="note warn">${esc(err)}</p>` : preview}
+    ${W.suggest ? `<div class="note info stack" style="gap:6px"><span>${esc(W.suggest.text)}</span>
+      <div class="row"><button class="btn primary" data-act="suggest-yes">Ja, ${esc(E.fmtTime(W.suggest.time))} angehen</button><button class="btn ghost" data-act="suggest-no">Andere Zielzeit</button></div></div>` : ''}
+    ${W.preCheck ? `<div class="note warn stack" style="gap:6px"><span>„${esc(W.preCheck.tpl.title)}“ setzt mehr voraus:</span>${W.preCheck.misses.map(m => `<span>${esc(m.what)}: ${esc(m.need)} · du: ${esc(m.have)}</span>`).join('')}<span>Trotzdem diesen Plan erstellen?</span>
+      <div class="row"><button class="btn primary" data-act="pre-yes">Trotzdem erstellen</button><button class="btn ghost" data-act="pre-no">Abbrechen</button></div></div>` : ''}
     <div class="row">
-      <button class="btn primary" data-act="make-plan-ai" ${err || !CAP.sample || S.aiBusy ? 'disabled' : ''}>${S.aiBusy ? '<span class="spin"></span> KI plant …' : 'Plan erstellen'}</button>
+      <button class="btn primary" data-act="make-plan-ai" ${err || !CAP.sample || S.aiBusy || W.preCheck || W.suggest ? 'disabled' : ''}>${S.aiBusy ? '<span class="spin"></span> KI plant …' : 'Plan erstellen'}</button>
       ${S.aiBusy ? '<button class="btn ghost" data-act="ai-stop">Stopp</button>' : ''}
       <span class="small muted" id="ai-progress"></span>
     </div>
@@ -596,6 +601,71 @@ function compactPlan(plan, onlyFrom) {
 }
 
 let aiCtl = null;
+/** No target time: the AI suggests a realistic one from weeks to race and current form; the user confirms */
+async function suggestTarget(goal, weeks, pred) {
+  const r = await CAP.sample.json(`Der Athlet plant ${E.distLabel(goal.distance)} am ${goal.raceDate}, also in ${weeks} Wochen, und hat keine Zielzeit genannt.${pred ? ` Prognose aus aktueller Form: ${E.fmtTime(pred)}.` : ''}
+
+${athleteSummary()}
+
+Schlag eine realistische, motivierende Zielzeit für diesen Zeitraum vor. Begründe in einem Satz mit den Wochen bis zum Rennen und der aktuellen Form in Worten, die der Athlet versteht (z. B. Schwellentempo, aktuelle Prognose), und frag am Ende, ob er das angehen möchte. Beispiel: „Bei 12 Wochen bis zum Rennen und deinem Schwellentempo von 3:54/km wären 36:30 realistisch. Möchtest du das angehen?“ Du-Form, keine Fachkürzel.
+Antwort nur als JSON: {"targetTime":"h:mm:ss oder mm:ss","text":"…"}`, { mode: 'general', modelTier: 'quick', signal: aiCtl.signal });
+  const time = E.parseTime(String(r && r.targetTime || ''));
+  if (!(time > 0)) throw { code: 'invalid_json', message: 'no target' };
+  return { time, text: String(r.text || '').slice(0, 400) };
+}
+/** Steps 1+2: template from the catalog (or the AI's web search), read and checked. null = create freely, 'ask' = prerequisites not met */
+async function findTemplate(goal, pred, say) {
+  if (W.preCheck && W.preCheck.ok) { const t = W.preCheck.tpl; W.preCheck = null; return t; }
+  const target = goal.targetTime || pred;
+  const cat = E.pickTemplate(goal.distance, target);
+  let page = null, tpl = null;
+  if (cat) {
+    say('lädt Vorlage …');
+    page = await fetch('/api/template?url=' + encodeURIComponent(cat.url)).then(r => r.ok ? r.json() : null).catch(() => null);
+    tpl = page && page.template;
+  }
+  if (!tpl) {
+    say(page ? 'liest Vorlage …' : 'sucht Vorlage im Web …');
+    const ask = page ? `Übertrage diesen Trainingsplan von ${cat.url} (Quelle: ${cat.source}):\n\n${page.text}`
+      : `Suche im Web einen Trainingsplan für ${E.distLabel(goal.distance)}${target ? ' mit Zielzeit um ' + E.fmtTime(target) : ''} von einer namhaften, seriösen Lauf-Quelle (Laufzeitschrift, Verband, bekannter Trainer). Lies die Seite und übertrage den Plan; nenne Quelle und URL. Keine Foren, keine Shops.`;
+    let err = null;
+    for (let i = 0; i < 2 && !tpl; i++) {
+      let t;
+      try { t = await CAP.sample.json(ask + (err ? `\n\nDein letzter Versuch war ungültig: ${err}. Bitte korrigieren.` : ''), { mode: 'template', web: !page, signal: aiCtl.signal }); }
+      catch (e) { if (e && e.code === 'cancelled') throw e; if (e && e.code === 'invalid_json') { err = 'kein gültiges JSON'; continue; } break; }
+      if (t == null) break; // nothing found
+      err = E.validateTemplate(t);
+      if (!err) tpl = t;
+    }
+    if (tpl) {
+      tpl.fetchedAt = new Date().toISOString();
+      if (page) { Object.assign(tpl, { url: cat.url, source: cat.source }); fetch('/api/template', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: cat.url, template: tpl }) }).catch(() => {}); }
+    }
+  }
+  if (!tpl) { toast('Keine Vorlage gefunden – der Plan wird frei erstellt'); return null; }
+  // only missing performance asks; missing volume or sessions is adapted by the planner (templateBlock)
+  const misses = E.checkPrerequisites(tpl.prerequisites, S.derived, S.profile).filter(m => m.what === 'Leistung');
+  if (misses.length) { W.preCheck = { tpl, misses }; return 'ask'; }
+  return tpl;
+}
+
+/** Template part of the planner prompt: source, week mapping (computed here), template weeks */
+function templateBlock(tpl, total, goal, pred) {
+  const T = tpl.weeks.length, map = E.templateWeekMap(total, T);
+  const rp = (goal.targetTime || pred || 0) / (goal.distance / 1000) || 360;
+  const km = w => Math.round(w.days.reduce((s, d) => { const e = E.estimateWorkout(d.dsl, zonesNow(), rp); return s + (e ? e.distanceM : 0); }, 0) / 1000);
+  const mapping = map.buildWeeks
+    ? `W1–W${map.buildWeeks}: ruhiger Aufbau, Start beim aktuellen Schnitt von ${fmtNum(S.derived.metrics.kmWeekAvg4)} km/Woche, gleichmäßig steigend bis etwa ${km(tpl.weeks[0])} km (Vorlagenwoche 1), nur lockere Läufe und ein langer Lauf. Ab W${map.buildWeeks + 1}: Vorlagenwochen 1–${T}.`
+    : map.fromWeek > 1 ? `Es bleiben nur ${total} von ${T} Vorlagenwochen. Die Vorlage ist hier nur Orientierung (ihre letzten Wochen V${map.fromWeek}–V${T} unten): Gestalte die Wochen frei und mach das Beste aus der verbleibenden Zeit und der Form des Athleten.`
+    : `W1–W${total} = Vorlagenwochen V1–V${T}.`;
+  // enough weeks: template 1:1 after the build-up, so only fewer run days need adapting; fewer weeks: free anyway
+  const gaps = E.checkPrerequisites(tpl.prerequisites, S.derived, S.profile).filter(m => m.what === 'Einheiten' || (map.fromWeek > 1 && m.what !== 'Leistung'));
+  return `VORLAGE: „${tpl.title}“ (${tpl.source}${tpl.url ? ', ' + tpl.url : ''}).${tpl.notes ? '\nHinweise der Vorlage: ' + tpl.notes : ''}
+${gaps.length ? `ANPASSEN (Vorlage setzt mehr voraus, als der Athlet gerade mitbringt): ${gaps.map(g => `${g.what} ${g.need}, Athlet ${g.have}`).join('; ')}. Behalte Paces und Art der Einheiten, reduziere aber Umfänge auf ein für den Athleten machbares Maß (Start beim aktuellen Schnitt, höchstens ca. 10 % pro Woche steigern) und verteile die Einheiten auf seine Lauftage; streiche eher lockere Läufe als Qualitätseinheiten.\n` : ''}WOCHEN-ZUORDNUNG: ${mapping}
+VORLAGENWOCHEN (dow 0=Mo):
+${tpl.weeks.slice(map.fromWeek - 1).map(w => `V${w.index} (~${km(w)} km): ` + w.days.map(d => `${E.DOW_DE[d.dow]} ${d.title}: ${d.dsl}`).join(' · ')).join('\n')}
+`;
+}
 /** Plan entirely written by the AI: no engine draft, no volume formulas, no rules. Only the workout syntax is checked. */
 async function makePlanAI() {
   if (!CAP.sample || S.aiBusy) return;
@@ -611,7 +681,18 @@ async function makePlanAI() {
   const av = Array.isArray(S.profile.availability) ? S.profile.availability.map((v, i) => `${DOW_LONG[i]}: ${AV_LABEL[v] || 'flexibel'}`).join(', ') + ' (Keine = kein Lauf möglich, Wenig = bis ca. 45 min, Viel = lange Einheiten möglich)' : 'nicht angegeben';
   S.aiBusy = true; render();
   aiCtl = new AbortController();
-  const prompt = `Erstelle einen vollständigen, individuellen Lauf-Trainingsplan auf Deutsch. Du entscheidest frei über Phasen, Wochenumfänge, Anzahl und Art der Einheiten, Intensitäten und Entlastung – es gibt keine Vorgaben und keinen Entwurf. Richte den Plan konsequent am tatsächlichen Leistungsniveau und Trainingsverlauf des Athleten aus.
+  const prog = () => $('#ai-progress');
+  if (!goal.targetTime) {
+    try { W.suggest = await suggestTarget(goal, total, pred); }
+    catch (e) { if (e && e.code !== 'cancelled') toast(sampleErrText(e)); }
+    S.aiBusy = false; render(); return;
+  }
+  let tpl;
+  try { tpl = await findTemplate(goal, pred, t => { const el = prog(); if (el) el.textContent = t; }); }
+  catch (e) { S.aiBusy = false; render(); if (e && e.code !== 'cancelled') toast(sampleErrText(e)); return; }
+  if (tpl === 'ask') { S.aiBusy = false; render(); return; }
+  const prompt = `${tpl ? 'Erstelle einen Lauf-Trainingsplan auf Deutsch mit der VORLAGE unten, nach der WOCHEN-ZUORDNUNG.' : 'Erstelle einen vollständigen, individuellen Lauf-Trainingsplan auf Deutsch. Du entscheidest frei über Phasen, Wochenumfänge, Anzahl und Art der Einheiten, Intensitäten und Entlastung – es gibt keine Vorgaben und keinen Entwurf. Richte den Plan konsequent am tatsächlichen Leistungsniveau und Trainingsverlauf des Athleten aus.'}
+${tpl ? templateBlock(tpl, total, goal, pred) : ''}
 
 ZIEL: ${goal.name}, ${E.distLabel(goal.distance)} am ${goal.raceDate} (${DOW_LONG[E.dowMon(goal.raceDate)]}).
 ${goal.targetTime ? `ZIELZEIT: ${E.fmtTime(goal.targetTime)} (${E.fmtPace(goal.targetTime / (goal.distance / 1000))}/km).` : `MODUS: ${MODE_INFO[W.mode][0]} – ${MODE_INFO[W.mode][1]}`}
@@ -640,7 +721,6 @@ Zonen Z1–Z6 sind die individuellen Pace-Zonen oben, RP ist das Renntempo, das 
 ANTWORT: ausschließlich JSON, ohne Text davor oder danach:
 {"summary":"3–5 Sätze: Plan-Logik, Umfangsverlauf, wie Wünsche und Zeitfenster umgesetzt sind","rpPace":"m:ss","weeks":[{"index":1,"phase":"recovery|base|build|specific|taper","phaseLabel":"kurzer deutscher Name","targetKm":0,"down":false,"days":[{"dow":0,"type":"easy|long|quality|recovery|race","title":"…","dsl":"…","notes":"1 Satz Zweck/Ausführung"}]}]}
 dow: 0=Mo … 6=So. Nur Lauftage aufführen. Der Wettkampf am ${goal.raceDate} ist eine Einheit mit type "race". Alle ${total} Wochen ausgeben.`;
-  const prog = () => $('#ai-progress');
   try {
     const res = await CAP.sample.json(prompt, {
       mode: 'plan', modelTier: 'default', signal: aiCtl.signal,
@@ -671,14 +751,15 @@ dow: 0=Mo … 6=So. Nur Lauftage aufführen. Der Wettkampf am ${goal.raceDate} i
       goal: Object.assign({}, goal), rpPace, predicted: pred,
       mode: goal.targetTime ? null : W.mode, modeLabel: goal.targetTime ? 'Zielzeit' : MODE_INFO[W.mode][0],
       aiSummary: String(res.summary || '').slice(0, 1200),
+      template: tpl ? { title: String(tpl.title || 'Vorlage').slice(0, 120), source: String(tpl.source || ''), url: String(tpl.url || '') } : null,
       skeleton: { phases, reasons: [String(res.summary || '')], startMon: cal[0], total },
       volume: { startKm: 0, peakKm: 0 }, weeks
     };
     E.annotatePlan(plan, zonesNow());
     const kms = weeks.map(w => w.estKm || 0);
     plan.volume = { startKm: kms.find(k => k > 0) || 0, peakKm: Math.max(...kms) };
-    S.plan = plan; W.confirmNew = false;
-    save(['plan', 'profile']);
+    S.plan = plan; S.vorlage = tpl; W.confirmNew = false;
+    save(['plan', 'profile', 'vorlage']);
     toast(bad ? `Plan erstellt · ${bad} Einheit(en) mit ungültiger Notation verworfen` : 'Plan erstellt');
   } catch (e) {
     if (e && e.code !== 'cancelled') toast(sampleErrText(e));
@@ -989,7 +1070,7 @@ function connectionsHtml() {
       when(c.garminLastSync), ['eingerichtet', 'nicht eingerichtet'])
     + (c.garmin ? `<p class="small muted" style="margin-top:8px">Synchronisieren holt neue Aktivitäten und legt die geplanten Einheiten der nächsten 14 Tage als Workouts („LW · …“) in deinen Garmin-Kalender. Geänderte Einheiten werden ersetzt, nichts doppelt; eigene Garmin-Workouts bleiben unberührt. ${c.garminLastUpload ? 'Zuletzt an Garmin gesendet: ' + esc(new Date(c.garminLastUpload).toLocaleString('de-DE')) : ''}</p>` : '') : '';
   return `<section class="card"><h3 style="margin-bottom:6px">Verbindungen</h3><div>
-    <div><div class="eyebrow" style="margin-top:6px">Trainingsdaten</div>${gm}${sv && sv.dataDir ? `<p class="small muted" style="margin-top:8px">Datenordner: <span class="mono">${esc(sv.dataDir)}</span></p>` : ''}</div>
+    <div><div class="eyebrow" style="margin-top:6px">Trainingsdaten</div>${gm}${sv ? `<p class="small" style="margin-top:8px"><a class="btn" href="/api/vault.zip" download>Vault herunterladen</a></p>` : ''}${sv && sv.account ? `<p class="small" style="margin-top:8px">${esc(sv.account.email)} · <button class="btn" data-act="logout">Abmelden</button></p>` : ''}${sv && sv.dataDir ? `<p class="small muted" style="margin-top:8px">Vault: <span class="mono">${esc(sv.dataDir)}</span></p>` : ''}${sv && sv.problems && sv.problems.length ? `<p class="small" style="margin-top:8px;color:var(--bad)">Nicht gelesen:<br>${sv.problems.map(esc).join('<br>')}</p>` : ''}</div>
   </div></section>`;
 }
 async function kbRebuild() {
@@ -1011,6 +1092,27 @@ function gmButtons() {
   box.hidden = !(sv && sv.connections && sv.connections.garmin);
   const b = box.querySelector('button');
   if (b) { b.disabled = !!GM.busy; b.innerHTML = GM.busy ? '<span class="spin"></span> synchronisiert …' : '<span aria-hidden="true">⇅</span> Synchronisieren'; }
+}
+// Garmin verbinden: Zugangsdaten (+ Zwei-Faktor-Code) gehen einmal an den Server; gespeichert wird nur das Login-Token
+const GMC = { step: 'form', busy: false, err: '' };
+function gmConnectHtml() {
+  const f = GMC.step === 'mfa'
+    ? `<label class="small">Code aus der Garmin-Nachricht</label><input id="gmc-code" inputmode="numeric" autocomplete="one-time-code">`
+    : `<input id="gmc-email" type="email" placeholder="Garmin-E-Mail" autocomplete="off"><input id="gmc-pw" type="password" placeholder="Garmin-Passwort" autocomplete="off">`;
+  return `<div class="stack"><b>Garmin verbinden</b>${f}<button class="btn primary" data-act="gm-connect" ${GMC.busy ? 'disabled' : ''}>${GMC.busy ? '<span class="spin"></span> verbindet …' : GMC.step === 'mfa' ? 'Bestätigen' : 'Mit Garmin verbinden'}</button>${GMC.err ? `<p class="small" style="color:var(--bad)">${esc(GMC.err)}</p>` : ''}</div>`;
+}
+async function gmConnect() {
+  if (GMC.busy) return;
+  const body = GMC.step === 'mfa' ? { code: ($('#gmc-code') || {}).value } : { email: ($('#gmc-email') || {}).value, password: ($('#gmc-pw') || {}).value };
+  GMC.busy = true; GMC.err = ''; render();
+  try {
+    const r = await fetch('/api/garmin/connect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) { GMC.step = 'form'; throw new Error(j.error || 'Fehler'); }
+    if (j.mfa) GMC.step = 'mfa';
+    else { GMC.step = 'form'; const me = await (await fetch('/api/me')).json(); Object.assign(srv(), { connections: me.connections, available: me.available }); GMC.busy = false; gmButtons(); toast('Garmin verbunden'); return gmSync(); }
+  } catch (e) { GMC.err = e.message; }
+  GMC.busy = false; render();
 }
 /** Ein Klick: neue Aktivitäten von Garmin holen, dann geplante Einheiten (14 Tage) an Garmin senden */
 async function gmSync() {
@@ -1095,7 +1197,11 @@ document.addEventListener('click', e => {
     case 'ai-stop': if (aiCtl) aiCtl.abort(); break;
     case 'new-plan': W.confirmNew = true; render(); break;
     case 'new-plan-no': W.confirmNew = false; render(); break;
-    case 'new-plan-yes': S.plan = null; W.confirmNew = false; S.planUndo = null; save('plan'); render(); break;
+    case 'new-plan-yes': S.plan = null; S.vorlage = null; W.confirmNew = false; S.planUndo = null; save(['plan', 'vorlage']); render(); break;
+    case 'suggest-yes': W.target = E.fmtTime(W.suggest.time); W.suggest = null; makePlanAI(); break;
+    case 'suggest-no': W.suggest = null; render(); { const f = $('#w-target'); if (f) f.focus(); } break;
+    case 'pre-yes': W.preCheck.ok = true; makePlanAI(); break;
+    case 'pre-no': W.preCheck = null; render(); break;
     case 'toggle-past': W.showPast = !W.showPast; render(); break;
     case 'export-plan': exportDays(null, `laufwerk-${E.safeName(S.plan.goal.name)}-plan.zip`); break;
     case 'export-week': { const n = Number(el.dataset.week); exportDays((d, w) => w.index === n, `laufwerk-woche-${n}.zip`); break; }
@@ -1110,6 +1216,8 @@ document.addEventListener('click', e => {
     case 'chat-new': S.confirmChatDel = false; openChat(null); save('chat'); render(); break;
     case 'chat-del': S.confirmChatDel = true; render(); break;
     case 'chat-del-no': S.confirmChatDel = false; render(); break;
+    case 'gm-connect': gmConnect(); break;
+    case 'logout': fetch('/api/auth/logout', { method: 'POST' }).then(() => location.reload()); break;
     case 'chat-del-yes': S.confirmChatDel = false; S.chats = S.chats.filter(c => c.id !== S.chatId); openChat((S.chats.slice().sort((a, b) => b.updated - a.updated)[0] || {}).id); save('chat'); render(); toast('Chat gelöscht'); break;
     case 'undo-plan': if (S.planUndo) { S.plan = JSON.parse(S.planUndo); S.planUndo = null; save('plan'); render(); toast('Planänderungen zurückgenommen'); } break;
     case 'add-effort': {
@@ -1133,7 +1241,6 @@ document.addEventListener('click', e => {
     case 'del-hist': S.profile.history.splice(Number(el.dataset.i), 1); derive(); save('profile'); render(); break;
     case 'open-act': openAct(el.dataset.start, el.dataset.date); break;
     case 'close-act': case 'close-act-btn': ACT = null; renderAct(); break;
-    case 'w-mode': W.mode = el.dataset.mode; render(); break;
     case 'avail': {
       const a = Array.isArray(S.profile.availability) ? S.profile.availability.slice() : [null, null, null, null, null, null, null];
       const i = Number(el.dataset.dow); a[i] = a[i] === el.dataset.v ? null : el.dataset.v;
@@ -1148,14 +1255,14 @@ document.addEventListener('click', e => {
     case 'wipe': confirmWipe = true; render(); break;
     case 'wipe-no': confirmWipe = false; render(); break;
     case 'wipe-yes':
-      confirmWipe = false; S.activities = []; S.plan = null; S.checkins = []; S.chats = []; openChat(null); S.profile = Object.assign({}, DEFAULT_PROFILE);
-      save(['activities', 'plan', 'checkins', 'chat', 'profile']); derive(); render(); toast('Alle Daten gelöscht'); break;
+      confirmWipe = false; S.activities = []; S.plan = null; S.vorlage = null; S.checkins = []; S.chats = []; openChat(null); S.profile = Object.assign({}, DEFAULT_PROFILE);
+      save(['activities', 'plan', 'vorlage', 'checkins', 'chat', 'profile']); derive(); render(); toast('Alle Daten gelöscht'); break;
   }
 });
 
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.w != null) W[t.dataset.w] = t.value;
+  if (t.dataset.w != null) { W[t.dataset.w] = t.value; W.preCheck = null; W.suggest = null; }
   if (t.dataset.s != null && SHEET) SHEET[t.dataset.s] = t.value;
   if (t.dataset.ef != null) EF[t.dataset.ef] = t.value;
   if (t.dataset.hi != null) HI[t.dataset.hi] = t.value;

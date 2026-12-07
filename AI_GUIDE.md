@@ -21,8 +21,8 @@ Browser (frontend/app.js, eine Seite)
    │  fetch /api/...
    ▼
 Next.js-Server (web/)
-   ├── lib/store.ts        JSON-Dateien in web/data/
-   ├── lib/knowledge.ts    erzeugt Markdown-Zusammenfassungen (Wissensbasis) aus den Daten
+   ├── lib/store.ts        Nutzerkontext und Pfade; lib/vault.ts: Notizen im Vault
+   ├── lib/knowledge.ts    erzeugt die berechneten Notizen (Belastung, Historie, Wochen, Wettkämpfe)
    ├── lib/rag.ts          wählt passende Abschnitte (BM25, optional Embeddings)
    ├── lib/llm.ts          KI-Anbindung: claude-cli | anthropic | openai-kompatibel
    ├── lib/garmin.ts       ruft scripts/garmin_bridge.py über `uv run` im garmin-mcp-Ordner auf
@@ -73,19 +73,23 @@ Reihenfolge einhalten; nach jedem Schritt das Ergebnis prüfen.
 | `LAUFWERK_DATA_DIR` | Datenordner, Standard `web/data` |
 | `LAUFWERK_PORT` | (Umgebungsvariable für `start.sh`) Port, Standard 3000 |
 
+Websuche beim Plan erstellen: Findet der Planer keinen Plan im eingebauten Katalog (laufszene.de, 10 km, Halbmarathon, Marathon), sucht die KI selbst im Web. Das geht mit `claude-cli`, `anthropic` (Websuche und Web-Fetch müssen in der Anthropic Console für die Organisation erlaubt sein), OpenAI (`https://api.openai.com/v1`) und Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`, gleicher Schlüssel). Lokale Modelle und andere Endpunkte haben keine Websuche; dann entsteht der Plan frei.
+
 Nach Änderungen an `.env.local` den Server neu starten.
 
 ## 5. Daten (`web/data/`)
 
-| Datei | Inhalt |
+Jeder Nutzer hat einen Obsidian-Vault `web/data/users/<id>/` (lokal: `local`). Die Markdown-Notizen sind die Datenbank: Frontmatter = Quelle der Wahrheit, Text darunter wird erzeugt, nur `## Notizen` bleibt. Code: `web/lib/vault.ts` (Notizen, Abbild Dokument ↔ Notizen), `web/lib/store.ts` (Nutzerkontext per AsyncLocalStorage), `web/lib/knowledge.ts` (erzeugte Notizen), `web/lib/auth.ts` (Konten, Sitzungen).
+
+| Notiz | Inhalt |
 |---|---|
-| `profile.json` | Nutzerprofil (Alter, Größe, Gewicht, Max-/Ruhe-HF, Lauftage, Zeit pro Wochentag), manuelle Bestleistungen |
-| `activities/<Jahr>.json` | Aktivitäten: `date, sport (run/bike/swim/other), distance (m), duration (s), hr, maxHr, race, name, source, start (ISO UTC)` |
-| `plan.json` | aktueller Plan: `goal`, `rpPace` (s/km), `weeks[].days[]` mit `date, dow (0=Mo), type, title, dsl, notes` |
-| `checkins.json`, `chat.json` | Check-ins und Coach-Verlauf |
-| `knowledge/*.md` | automatisch erzeugte Zusammenfassungen für die KI (Form, Belastung, Historie, Plan, Trainingswochen) |
-| `sync/garmin.json` | Sync-Status und welche Laufwerk-Workouts auf Garmin liegen (für Ersetzen ohne Duplikate) |
-| `logs/ki-*.jsonl` | welche Kontext-Abschnitte bei KI-Anfragen genutzt wurden |
+| `Profil.md`, `Leistung.md` | Profil mit Bestleistungen; Garmin-Werte im Frontmatter (`vo2max_verlauf` = Verlauf), Text mit Zonen, Prognosen |
+| `Plan.md`, `Plan/W<nn> <Datum>.md`, `Vorlage.md` | Plan (`goal`, `rpPace` in s/km), Wochen mit `days[]` (`date, dow (0=Mo), type, title, dsl, notes`), Vorlage |
+| `Check-ins/<Datum>.md`, `Coach/<Datum> <Titel>.md` | Check-ins; Gespräche als Callouts (`> [!question] Du · <ISO>`) |
+| `Training/<Jahr>/<Datum> <Name>.md` | Aktivität: `date, sport (run/bike/swim/other), distance (m), duration (s), hr, maxHr, race, name, source, start (ISO UTC)` |
+| `Belastung.md`, `Historie.md`, `Training/Wochen/<Jahr>-W<nn>.md`, `Wettkämpfe/…`, `Konto.md` | erzeugt (`erzeugt: true`), werden bei jeder Datenänderung neu geschrieben |
+| `.laufwerk/` | intern: `sync/garmin.json` (welche Workouts auf Garmin liegen), `imports/`, `logs/ki-*.jsonl`, Embeddings |
+| `konten.json`, `.auth/`, `shared/`, `sicherung-<Datum>/` | Konten und Sitzungen (nur Hashes), Vorlagen-Cache und Prompt-Anpassungen für alle, Sicherung der Alt-JSONs |
 
 Diese Daten sind persönlich und gehören nicht ins Git (`.gitignore`).
 
@@ -103,10 +107,12 @@ Diese Daten sind persönlich und gehören nicht ins Git (`.gitignore`).
 |---|---|
 | `GET /` | Oberfläche |
 | `GET /api/me` | Status: KI aktiv, Garmin eingerichtet, letzte Syncs |
-| `GET/PUT/PATCH/DELETE /api/doc?path=data/users/local/<name>` | Profil, Plan, Check-ins, Chat, Aktivitäten lesen/schreiben |
+| `GET/PUT/PATCH/DELETE /api/doc?path=data/users/<uid>/<name>` (nur die eigene `uid`, siehe `/api/me`) | Profil, Plan, Check-ins, Chat, Aktivitäten lesen/schreiben |
 | `POST /api/ai` | KI-Aufruf (`mode`: `coach`, `plan`, `general`) |
 | `POST /api/import` | CSV/FIT/GPX-Dateien importieren |
-| `POST /api/knowledge` | Wissensbasis neu erzeugen |
+| `POST /api/knowledge` | erzeugte Notizen neu schreiben |
+| `GET /api/vault.zip` | eigener Vault als ZIP |
+| `POST /api/auth/login`, `/logout`, `/einladung` | Anmeldung (nur mit Konten, sonst lokal ohne Login) |
 | `POST /api/garmin/download` | Aktivitäten von Garmin holen |
 | `GET/POST /api/garmin/upload` | Vorschau / Plan an Garmin senden |
 | `GET /api/garmin/status` | Zustand von garmin-mcp (Datenbank, Worker, Schreibrecht) |
@@ -130,7 +136,7 @@ Diese Daten sind persönlich und gehören nicht ins Git (`.gitignore`).
 
 ## 9. Anpassen
 
-- **Coach-Verhalten:** `web/prompts/coach.md`. Eine eigene Version unter `web/data/prompts/coach.md` hat Vorrang und bleibt bei Updates erhalten.
+- **Coach-Verhalten:** `web/prompts/coach.md`. Eine eigene Version unter `web/data/shared/prompts/coach.md` hat Vorrang und bleibt bei Updates erhalten.
 - **Planer:** Der Prompt steht in `frontend/app.js` (`makePlanAI`), der System-Prompt in `web/prompts/planner.md`.
 - **Neuer KI-Anbieter:** `web/lib/llm.ts` – `chat()` muss das Anthropic-Blockformat (`text`, `tool_use`) zurückgeben.
 - **Berechnungen:** `engine/runengine.js`; Tests unter `engine/test/`.

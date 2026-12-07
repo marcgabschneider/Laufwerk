@@ -1,13 +1,13 @@
 import fs from 'fs';
 import path from 'path';
-import { dataPath } from './store';
+import { sharedPath } from './store';
 import E from './engine';
 
 const DOW = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 
-/** System prompts live in web/prompts/*.md; a copy in data/prompts/ overrides them */
+/** System prompts live in web/prompts/*.md; a copy in data/shared/prompts/ overrides them */
 export function loadPrompt(name: string) {
-  for (const p of [dataPath('prompts', name + '.md'), path.join(process.cwd(), 'prompts', name + '.md')]) {
+  for (const p of [sharedPath('prompts', name + '.md'), path.join(process.cwd(), 'prompts', name + '.md')]) {
     try { return fs.readFileSync(p, 'utf8'); } catch { /* next */ }
   }
   return '';

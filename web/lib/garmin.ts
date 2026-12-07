@@ -8,13 +8,14 @@
  *   UV_BIN          Pfad zu uv (Standard ~/.local/bin/uv, sonst "uv")
  *   GARMIN_UPLOAD_DAYS  wie viele Tage ab heute hochgeladen werden (Standard 14)
  */
-import { spawn } from 'child_process';
+import { spawn, ChildProcess } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import E, { Activity } from './engine';
-import { getDoc, readJson, writeJson } from './store';
+import { getDoc, setDoc, readJson, writeJson, currentUser, vaultPath } from './store';
+import { accounts } from './auth';
 import { rebuildKnowledge } from './knowledge';
 import { loadActivities, mergeAndStore } from './activities';
 
@@ -30,11 +31,61 @@ type State = { lastSync?: string; lastUpload?: string; uploaded?: Record<string,
 const state = (): State => readJson<State>(STATE, {}) || {};
 const saveState = (s: State) => writeJson(STATE, s);
 
+/** The operator keeps the garmin-mcp default setup; every other user gets an own token folder and database (empty credentials: never the operator's) */
+const isOperator = () => accounts().find(a => a.id === currentUser())?.role === 'betreiber';
+const garminDir = () => vaultPath('.laufwerk', 'garmin');
+function garminEnv(): NodeJS.ProcessEnv {
+  if (isOperator()) return process.env;
+  const d = garminDir();
+  return { ...process.env, GARMIN_DATA_DIR: d, GARMIN_DB_PATH: path.join(d, 'garmin.duckdb'), GARMIN_TOKEN_DIR: path.join(d, '.tokens'),
+    GARMIN_EMAIL: '', GARMIN_PASSWORD: '', GARMIN_BACKEND: 'cffi', GARMIN_ENABLE_WRITES: 'true' };
+}
+/** Connected = garmin-mcp is there and (for non-operators) a Garmin login was completed */
+export function garminConnected() {
+  if (!garminInstalled()) return false;
+  if (isOperator()) return true;
+  try { return fs.readdirSync(path.join(garminDir(), '.tokens')).length > 0; } catch { return false; }
+}
+
+// ---- connect with Garmin credentials (+ optional two-factor code); only the token is kept, never the password
+const pending = new Map<string, { p: ChildProcess; waiter: { resolve: (j: any) => void; reject: (e: Error) => void } | null }>();
+export function garminConnect(email: string, password: string): Promise<{ mfa?: boolean }> {
+  const uid = currentUser();
+  pending.get(uid)?.p.kill();
+  if (!garminInstalled()) return Promise.reject(new Error(`garmin-mcp nicht gefunden unter ${MCP_DIR}`));
+  const p = spawn(UV, ['run', '--quiet', '--directory', MCP_DIR, 'python', BRIDGE, 'login'], { stdio: ['pipe', 'pipe', 'pipe'], env: garminEnv() });
+  const l: { p: ChildProcess; waiter: { resolve: (j: any) => void; reject: (e: Error) => void } | null } = { p, waiter: null };
+  pending.set(uid, l);
+  const timer = setTimeout(() => p.kill('SIGTERM'), 5 * 60_000);
+  let buf = '', err = '';
+  const done = () => { clearTimeout(timer); if (pending.get(uid) === l) pending.delete(uid); };
+  p.stdout.on('data', d => {
+    buf += d; const lines = buf.split('\n'); buf = lines.pop() || '';
+    for (const line of lines) { let j: any; try { j = JSON.parse(line); } catch { continue; } if (j.mfa !== true) done(); l.waiter?.resolve(j); l.waiter = null; }
+  });
+  p.stderr.on('data', d => { err += d; });
+  p.on('error', e => { done(); l.waiter?.reject(new Error(`uv nicht startbar: ${e.message}`)); });
+  p.on('close', () => { done(); l.waiter?.reject(new Error((err.trim().split('\n').pop() || 'Garmin-Anmeldung fehlgeschlagen').slice(0, 300))); l.waiter = null; });
+  p.stdin.write(JSON.stringify({ email, password }) + '\n');
+  return waitLogin(l);
+}
+export function garminMfa(code: string): Promise<{ mfa?: boolean }> {
+  const l = pending.get(currentUser());
+  if (!l) return Promise.reject(new Error('Keine offene Garmin-Anmeldung, bitte neu beginnen'));
+  l.p.stdin!.write(code.trim() + '\n');
+  return waitLogin(l);
+}
+function waitLogin(l: { waiter: any }): Promise<{ mfa?: boolean }> {
+  return new Promise((resolve, reject) => {
+    l.waiter = { reject, resolve: (j: any) => j.mfa ? resolve({ mfa: true }) : j.ok ? resolve({}) : reject(new Error(j.error || 'Garmin-Anmeldung fehlgeschlagen')) };
+  });
+}
+
 function bridge(cmd: string, input?: unknown, timeoutMs = 360_000): Promise<any> { return bridgeArgs([cmd], timeoutMs, input); }
 function bridgeArgs(argv: string[], timeoutMs = 360_000, input?: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
     if (!fs.existsSync(MCP_DIR)) return reject(new Error(`garmin-mcp nicht gefunden unter ${MCP_DIR}`));
-    const p = spawn(UV, ['run', '--quiet', '--directory', MCP_DIR, 'python', BRIDGE, ...argv], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(UV, ['run', '--quiet', '--directory', MCP_DIR, 'python', BRIDGE, ...argv], { stdio: ['pipe', 'pipe', 'pipe'], env: garminEnv() });
     let out = '', err = '';
     const timer = setTimeout(() => { p.kill('SIGTERM'); reject(new Error('Zeitüberschreitung bei Garmin')); }, timeoutMs);
     p.stdout.on('data', d => { out += d; });
@@ -53,7 +104,7 @@ function bridgeArgs(argv: string[], timeoutMs = 360_000, input?: unknown): Promi
 }
 
 export const garminInstalled = () => fs.existsSync(path.join(MCP_DIR, 'pyproject.toml'));
-export function garminLocalStatus() { const s = state(); return { installed: garminInstalled(), lastSync: s.lastSync ?? null, lastUpload: s.lastUpload ?? null, uploaded: Object.keys(s.uploaded || {}).length }; }
+export function garminLocalStatus() { const s = state(); return { installed: garminInstalled(), connected: garminConnected(), lastSync: s.lastSync ?? null, lastUpload: s.lastUpload ?? null, uploaded: Object.keys(s.uploaded || {}).length }; }
 export const garminStatus = () => bridge('status', undefined, 60_000);
 
 /** garmin-mcp row -> Laufwerk activity */
@@ -74,7 +125,7 @@ export async function garminDownload() {
   const sync = await bridge('sync');
   // Garmin's VO₂max, threshold, HR zones and race predictions replace Laufwerk's own estimates
   let metricsError: string | null = null;
-  try { const { ok, ...m } = await bridge('metrics', undefined, 120_000); writeJson('garmin-metrics.json', m); }
+  try { const { ok, ...m } = await bridge('metrics', undefined, 120_000); setDoc('garmin', m); }
   catch (e: any) { metricsError = e.message; } // keep the last values
   const j = await bridge('activities', undefined, 120_000);
   const acts = (j.activities || []).map(mapGarminActivity).filter(Boolean) as Activity[];

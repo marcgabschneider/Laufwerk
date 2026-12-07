@@ -96,3 +96,35 @@ test('Garmin values replace the own estimates', () => {
   assert.ok(Math.abs(1000 / s.perf.cs - 225) < 2); // CS from the 5k/10k predictions ≈ 3:45/km
   assert.equal(E.computeState(acts, {}, TODAY).vo2Source, 'vdot'); // without Garmin: own estimates
 });
+
+test('template catalog picks the plan with the closest goal time', () => {
+  assert.equal(E.TEMPLATE_CATALOG.length, 22);
+  assert.match(E.pickTemplate(21097.5, 87 * 60).url, /halbmarathon-in-125-std/); // HM 1:27 -> 1:25
+  assert.match(E.pickTemplate(10000, 41 * 60 + 10).url, /10-km-in-42-min/);        // prediction 41:10 -> 42 min
+  assert.equal(E.pickTemplate(5000, 20 * 60), null);                              // not in the catalog
+});
+
+test('template check: valid, gaps, bad notation, implausible prerequisites', () => {
+  const day = dsl => ({ dow: 1, title: 'x', dsl });
+  const ok = { weeks: [{ index: 1, days: [day('RUN 18km 4:35')] }, { index: 2, days: [day('8x(1000m 3:35, 3min Z1)')] }],
+    prerequisites: { raceDistance: 10000, raceTime: 2280, weeklyKmMin: 80, weeklyKmMax: 90, sessionsPerWeek: 6 } };
+  assert.equal(E.validateTemplate(ok), null);
+  assert.match(E.validateTemplate({ weeks: [ok.weeks[1]] }), /lückenlos/);
+  assert.match(E.validateTemplate({ weeks: [{ index: 1, days: [day('18 km locker')] }] }), /Woche 1/);
+  assert.match(E.validateTemplate({ ...ok, prerequisites: { raceDistance: 10000, raceTime: 38 } }), /Wettkampfzeit/);
+  assert.match(E.validateTemplate(null), /ohne Wochen/);
+});
+
+test('prerequisites: met performance, missed volume with need and have', () => {
+  const state = { perf: { cs: 4.44, dPrime: 151 }, efforts: [{ distance: 10000, time: 2214, source: 'garmin' }], metrics: { kmWeekAvg4: 40, kmWeekAvg12: 45 } };
+  const pre = { raceDistance: 10000, raceTime: 38 * 60, weeklyKmMin: 80, weeklyKmMax: 90, sessionsPerWeek: 6 };
+  assert.deepEqual(E.checkPrerequisites(pre, state, { daysPerWeek: 6 }), [{ what: 'Wochenumfang', need: '80–90 km/Woche', have: '45 km/Woche' }]);
+  assert.equal(E.checkPrerequisites(pre, state, { daysPerWeek: 4 }).length, 2);
+  assert.deepEqual(E.checkPrerequisites({ raceDistance: 10000, raceTime: 2100 }, state, {}).map(x => x.have), ['Prognose 36:54']);
+});
+
+test('template week mapping: build-up when longer, later entry when shorter', () => {
+  assert.deepEqual(E.templateWeekMap(16, 12), { buildWeeks: 4, fromWeek: 1 });
+  assert.deepEqual(E.templateWeekMap(3, 12), { buildWeeks: 0, fromWeek: 10 });
+  assert.deepEqual(E.templateWeekMap(12, 12), { buildWeeks: 0, fromWeek: 1 });
+});

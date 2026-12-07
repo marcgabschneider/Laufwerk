@@ -1,40 +1,37 @@
 /*
- * RAG über die Markdown-Wissensbasis (data/knowledge).
- * - Chunks = Abschnitte (## …) der Markdown-Dateien
+ * RAG über den Vault des Nutzers (Notizen, siehe vault.ts und knowledge.ts).
+ * - Chunks = Abschnitte (## …) der Notizen
  * - Kerndokumente werden immer mitgegeben: generelle Form, aktueller Check-in,
  *   kurzfristige Belastung (letzte 7 Tage / 4 Wochen) und – für den Coach – die nächsten Einheiten
  * - Weitere Abschnitte (z. B. ältere Trainingswochen, Wettkämpfe) per BM25 + Aktualitätsbonus,
  *   optional hybrid mit Embeddings (EMBEDDING_MODEL gesetzt)
  */
-import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
-import { dataPath, readJson, writeJson } from './store';
+import { vaultPath, readJson, writeJson } from './store';
+import { walkVault, readNote } from './vault';
 import { embed } from './llm';
 
 export type Chunk = { id: string; file: string; heading: string; text: string; typ: string; date: string | null };
 
-function walk(dir: string): string[] {
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.md') ? [path.join(dir, e.name)] : []);
-}
+// Konto.md (e-mail), Coach/ (own conversations) and raw activity notes (summarised in Training/Wochen) stay out
+const SKIP = /^(Konto\.md|Coach\/|Training\/\d{4}\/)/;
 
 export function loadChunks(): Chunk[] {
-  const root = dataPath('knowledge');
+  const root = vaultPath();
   const out: Chunk[] = [];
-  for (const file of walk(root)) {
+  for (const file of walkVault(root)) {
     const rel = path.relative(root, file).split(path.sep).join('/');
-    let text = fs.readFileSync(file, 'utf8');
-    const meta: Record<string, string> = {};
-    const fmm = /^---\n([\s\S]*?)\n---\n/.exec(text);
-    if (fmm) { fmm[1].split('\n').forEach(l => { const i = l.indexOf(':'); if (i > 0) meta[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }); text = text.slice(fmm[0].length); }
+    const note = readNote(file);
+    if (SKIP.test(rel) || !note || note.error) continue;
+    const text = note.body, d = note.data;
     const title = (/^# (.+)$/m.exec(text) || [])[1] || rel;
     const parts = text.split(/\n(?=## )/);
     parts.forEach((p, i) => {
       const heading = (/^## (.+)$/m.exec(p) || [])[1] || title;
       const body = p.replace(/^# .+\n+/, '').trim();
       if (body.length < 3) return;
-      out.push({ id: `${rel}#${i}`, file: rel, heading: `${title} › ${heading}`, text: body.slice(0, 4000), typ: meta.typ || '', date: meta.von || meta.stand || null });
+      out.push({ id: `${rel}#${i}`, file: rel, heading: `${title} › ${heading}`, text: body.slice(0, 4000), typ: rel.startsWith('Training/Wochen/') ? 'training' : '', date: d.von || d.stand || d.date || d.datum || null });
     });
   }
   return out;
@@ -88,8 +85,8 @@ async function embedScores(chunks: Chunk[], query: string): Promise<number[] | n
 }
 
 const PINNED: Record<string, string[]> = {
-  coach: ['form.md › Leistungswerte', 'form.md › Trainingszonen', 'checkin.md › Aktueller Check-in', 'belastung.md › Kennzahlen', 'belastung.md › Trainings der letzten 7 Tage', 'belastung.md › Letzte 4 Wochen', 'plan.md › Ziel', 'plan.md › Nächste 14 Tage', 'plan.md › Soll/Ist'],
-  plan: ['form.md › Leistungswerte', 'form.md › Trainingszonen', 'form.md › Wettkampfprognosen', 'checkin.md › Aktueller Check-in', 'belastung.md › Kennzahlen', 'belastung.md › Trainings der letzten 7 Tage', 'belastung.md › Letzte 4 Wochen', 'historie.md › Status', 'historie.md › Wettkämpfe', 'historie.md › Wochenumfang']
+  coach: ['Leistung.md › Leistungswerte', 'Leistung.md › Trainingszonen', 'Belastung.md › Check-in', 'Belastung.md › Kennzahlen', 'Belastung.md › Trainings der letzten 7 Tage', 'Belastung.md › Letzte 4 Wochen', 'Plan.md › Ziel', 'Plan.md › Nächste 14 Tage', 'Plan.md › Soll/Ist', 'Vorlage.md › Stand', 'Vorlage.md › Vorlagenwochen ab jetzt'],
+  plan: ['Leistung.md › Leistungswerte', 'Leistung.md › Trainingszonen', 'Leistung.md › Wettkampfprognosen', 'Belastung.md › Check-in', 'Belastung.md › Kennzahlen', 'Belastung.md › Trainings der letzten 7 Tage', 'Belastung.md › Letzte 4 Wochen', 'Historie.md › Status', 'Historie.md › Wettkämpfe', 'Historie.md › Wochenumfang']
 };
 
 export async function retrieve(query: string, mode: 'coach' | 'plan' | 'general', opts: { k?: number; budget?: number } = {}) {
@@ -98,7 +95,7 @@ export async function retrieve(query: string, mode: 'coach' | 'plan' | 'general'
   const pinnedKeys = PINNED[mode] || PINNED.coach;
   const isPinned = (c: Chunk) => pinnedKeys.some(p => { const [f, h] = p.split(' › '); return c.file === f && c.heading.split(' › ')[1]?.startsWith(h); });
   const pinned = chunks.filter(isPinned);
-  const rest = chunks.filter(c => !isPinned(c));
+  const rest = chunks.filter(c => !isPinned(c) && c.file !== 'Vorlage.md');
   let q = tokenize(query);
   q = q.concat(q.flatMap(t => (SYN[t] || []).map(stem)));
   const lex = bm25(rest, q);

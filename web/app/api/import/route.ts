@@ -4,9 +4,10 @@ import { mergeAndStore } from '@/lib/activities';
 import E from '@/lib/engine';
 import fs from 'fs';
 import path from 'path';
+import { withUser } from '@/lib/auth';
 
 /** Upload CSV/FIT/GPX: original goes to data/imports/, parsed activities to data/activities/ */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const form = await req.formData();
   const files = form.getAll('files').filter((f): f is File => typeof f !== 'string');
   const incoming: any[] = []; const msgs: string[] = [];
@@ -27,3 +28,5 @@ export async function POST(req: NextRequest) {
   const added = incoming.length ? mergeAndStore(incoming) : 0;
   return NextResponse.json({ added, parsed: incoming.length, messages: msgs });
 }
+
+export const POST = withUser(handlePOST);
