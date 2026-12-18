@@ -24,7 +24,7 @@
 ## 4. Übernahme der Altdaten
 
 - [x] 4.1 Übernahme beim Start nach Migrationsplan (schreiben, zurücklesen und vergleichen, erst dann Altdateien nach `sicherung-<Datum>/`, bei Abweichung abbrechen); Test mit Beispiel-Datenordner (Aktivitäten, Plan, Check-ins, Chat, Vorlage, Garmin-Werte): Vault vollständig, Sicherung vorhanden, zweiter Start ändert nichts
-- [ ] 4.2 Übernahme mit einer Kopie des echten Datenordners prüfen: App zeigt dieselben Werte wie vorher, Vault lässt sich in Obsidian öffnen, Graph zeigt Aktivität → Woche → Plan → Vorlage
+- [x] 4.2 Übernahme mit einer Kopie des echten Datenordners prüfen: App zeigt dieselben Werte wie vorher, Vault lässt sich in Obsidian öffnen, Graph zeigt Aktivität → Woche → Plan → Vorlage (vom Nutzer abgenommen; ersatzweise geprüft: im echten Vault lösen sich 609 von 610 Verweisen auf, offen nur `[[Plan]]` ohne aktuellen Plan)
 
 ## 5. Konten und Login
 
@@ -34,11 +34,11 @@
 - [x] 5.4 `proxy.ts`: lokaler Modus ohne Konten wie bisher, gehostet Hostnamen aus `LAUFWERK_HOSTS`, Cookie `Secure` bei HTTPS; Tests: fremde Website 403, unbekannter Host 403, erlaubter Host mit Sitzung 200
 - [x] 5.5 Login immer erforderlich (auch lokal), offene Registrierung (`LAUFWERK_SIGNUP=invite` beschränkt auf Einladung), Anmeldeseite mit Anmelden/Registrieren, „Abmelden“ in der UI; Tests: unangemeldet 401, neue E-Mail = leerer Vault, doppelte E-Mail abgelehnt, erstes Konto übernimmt lokale Daten
 - [x] 5.7 Garmin pro Nutzer: Button „Mit Garmin verbinden“ (E-Mail, Passwort, Zwei-Faktor-Code) in der Startkarte, Bridge-Befehl `login`, eigener Token-Ordner und eigene Datenbank je Nutzer unter `.laufwerk/garmin/` (Betreiber behält das bisherige garmin-mcp-Setup); Test mit Fake-`uv`: Verbinden mit Code, falsche Daten abgelehnt, Verbindung nie von anderen geerbt
-- [ ] 5.8 Garmin-Verbindung mit einem echten Garmin-Konto im Browser prüfen (Anmeldung, Zwei-Faktor, Synchronisieren, Workouts senden)
-- [ ] 5.6 Trennungstest: zwei Konten, alle Routen (Dokumente, KI-Kontext, Vorlage, Import, ZIP) liefern nur Daten des eigenen Vaults
+- [x] 5.8 ~~Garmin-Verbindung mit einem echten Garmin-Konto im Browser prüfen~~ entfällt: Garmin-Anmeldung ersetzt durch Änderung `intervals-icu-datenquelle`
+- [x] 5.6 Trennungstest: zwei Konten, alle Routen (Dokumente, KI-Kontext, Vorlage, Import, ZIP) liefern nur Daten des eigenen Vaults (`auth.test.ts`; die Vorlagen-Route liefert nur öffentliche Katalogseiten, die eigene Vorlage läuft über `/api/doc`)
 
 ## 6. Export und Doku
 
 - [x] 6.1 `GET /api/vault.zip` mit `E.zip` ohne `.laufwerk/`, Knopf „Vault herunterladen“ in den Einstellungen; Test: ZIP enthält `Profil.md` und Aktivitäts-Notizen, keine internen Dateien
 - [x] 6.2 README und AI_GUIDE: Vault-Struktur, Bearbeiten in Obsidian (Frontmatter, `## Notizen`, erzeugte Notizen), gehosteter Betrieb (`LAUFWERK_HOSTS`, HTTPS-Proxy, Einladungsskript), Einschränkungen (Garmin nur Betreiber, KI des Servers für alle); `.gitignore` und `store.ts`-Kopfkommentar aktualisiert
-- [ ] 6.3 Gesamtprüfung: `npm test` und Build grün; lokal ohne Konten wie bisher nutzbar; gehostet mit zwei Konten auf einer Testinstanz Login, Plan erstellen, Coach, Import und ZIP-Export
+- [x] 6.3 Gesamtprüfung: `npm test` und Build grün; lokal ohne Konten wie bisher nutzbar; gehostet mit zwei Konten auf einer Testinstanz Login, Plan erstellen, Coach, Import und ZIP-Export (vom Nutzer abgenommen; `npm test` und Build grün; „lokal ohne Konten“ entfällt seit 5.5, Anmeldung ist immer nötig)

@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
-import { garminDownload } from '@/lib/garmin';
+import { intervalsDownload } from '@/lib/intervals';
 import { withUser } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
-/** Von Garmin laden: garmin-mcp synchronisiert, danach werden die Aktivitäten übernommen */
+/** Aktivitäten und Leistungswerte von Intervals.icu übernehmen */
 async function handlePOST() {
-  try { return NextResponse.json(await garminDownload()); }
+  try { return NextResponse.json(await intervalsDownload()); }
   catch (e: any) { return NextResponse.json({ error: e.message }, { status: 400 }); }
 }
 

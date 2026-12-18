@@ -10,7 +10,7 @@ const fmtDate = (iso, opt) => E.parseDate(iso).toLocaleDateString('de-DE', opt |
 const fmtNum = (x, d = 0) => x == null || !isFinite(x) ? '–' : Number(x).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
 
 // ------------------------------------------------------------ state
-const DEFAULT_PROFILE = { name: '', age: null, heightCm: null, weightKg: null, maxHR: null, restHR: null, lthr: null, lt1Pace: null, lt2Pace: null, weeklyKm: null, daysPerWeek: 5, longRunDay: 6, efforts: [], history: [] };
+const DEFAULT_PROFILE = { name: '', age: null, heightCm: null, weightKg: null, maxHR: null, restHR: null, lthr: null, lt1Pace: null, lt2Pace: null, weeklyKm: null, daysPerWeek: null, longRunDay: 6, efforts: [], history: [] };
 const S = {
   tab: 'heute', profile: Object.assign({}, DEFAULT_PROFILE), activities: [], plan: null, checkins: [], chat: [], chats: [], chatId: null, garmin: null,
   derived: null, syncing: false, coachBusy: false, planUndo: null, aiBusy: false
@@ -299,6 +299,7 @@ function viewHeute() {
     </div></div>`;
   if (!S.activities.length && !(S.profile.efforts || []).length) return onboardingHtml();
   return `${S.syncing ? '<div class="banner"><p><span class="spin"></span> Trainingshistorie wird geladen …</p></div>' : ''}
+    ${pbCard()}
     ${readinessCard}
     ${hero}
     ${metrics}
@@ -307,15 +308,35 @@ function viewHeute() {
     <div class="grid g2">${perfCard}${zoneCard}</div>`;
 }
 
+/** Neue Bestzeiten (5 km, 10 km, HM, Marathon) aus den Aktivitäten: übernehmen, anpassen oder verwerfen */
+let PB = null; // { k, km, time } while adjusting
+const pbList = () => E.pbCandidates(S.activities, S.profile.efforts, S.profile.pbDismissed);
+function pbCard() {
+  const list = pbList();
+  if (!list.length) return '';
+  return `<div class="card stack" style="gap:10px"><div class="card-h" style="margin:0"><h3>Neue Bestzeit erkannt</h3></div>
+    ${list.map(c => PB && PB.k === c.act ? `<div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:10px">
+        <div class="fgrid"><label class="f">Strecke km<input type="text" id="pb-km" data-pb="km" value="${esc(PB.km)}" inputmode="decimal"></label>
+        <label class="f">Zeit<input type="text" id="pb-time" data-pb="time" value="${esc(PB.time)}" placeholder="h:mm:ss / mm:ss"></label></div>
+        <div class="row"><button class="btn dark" data-act="pb-save" data-k="${esc(c.act)}">Speichern</button><button class="btn ghost" data-act="pb-cancel">Abbrechen</button></div></div>`
+      : `<div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:10px">
+        <span><b>${esc(E.distLabel(c.distance))} in <span class="mono">${E.fmtTime(c.time)}</span></b> <span class="small muted">${esc(fmtDate(c.date))} · ${esc(c.name || 'Lauf')} · gemessen ${fmtNum(c.actDistance / 1000, 2)} km</span></span>
+        <span class="row"><button class="btn dark small" data-act="pb-accept" data-k="${esc(c.act)}">Übernehmen</button><button class="btn small" data-act="pb-edit" data-k="${esc(c.act)}">Anpassen</button><button class="btn ghost small" data-act="pb-dismiss" data-k="${esc(c.act)}">Verwerfen</button></span></div>`).join('')}
+  </div>`;
+}
+function pbTake(k, distance, time) {
+  const c = pbList().find(x => x.act === k); if (!c) return;
+  S.profile.efforts = (S.profile.efforts || []).concat([{ distance, time, date: c.date, source: 'pb', act: c.act }]);
+  PB = null; derive(); save('profile'); render(); toast('Bestzeit gespeichert');
+}
+
 function onboardingHtml() {
   const sv = srv(), c = (sv && sv.connections) || {};
   if (S.syncing) return `<section class="card stack" style="gap:12px;padding:24px"><h2><span class="spin"></span> Trainingshistorie wird geladen</h2></section>`;
   return `<section class="card stack" style="gap:16px;padding:24px"><span class="eyebrow">Start</span><h2>Trainingshistorie verbinden</h2>
-    <div class="grid g3">
-      ${sv && c.garminCanConnect ? gmConnectHtml() : ''}
-      ${sv && c.garmin ? `<div class="stack"><b>Garmin</b><button class="btn primary" data-act="gm-sync" ${GM.busy ? 'disabled' : ''}>${GM.busy ? '<span class="spin"></span> lädt …' : 'Synchronisieren'}</button></div>` : ''}
-      <div class="stack"><b>Dateien</b><button class="btn" data-act="goto" data-tab="daten">Importieren</button></div>
-      <div class="stack"><b>Bestleistung</b><button class="btn" data-act="goto" data-tab="daten">Eintragen</button></div>
+    <div class="stack" style="max-width:520px">
+      ${sv && !c.quelle ? gmConnectHtml() : ''}
+      ${sv && c.quelle ? `<div class="stack"><b>Intervals.icu</b><button class="btn primary" data-act="gm-sync" ${GM.busy ? 'disabled' : ''}>${GM.busy ? '<span class="spin"></span> lädt …' : 'Synchronisieren'}</button></div>` : ''}
     </div></section>`;
 }
 
@@ -435,11 +456,12 @@ let ACT = null; // { start, date, data, err, loading }
 function actHost() { let el = $('#act-overlay'); if (!el) { el = document.createElement('div'); el.id = 'act-overlay'; document.body.appendChild(el); } return el; }
 async function openAct(start, date) {
   const a = S.activities.find(x => x.start === start) || null;
-  ACT = { start, date, act: a, data: null, err: null, loading: !!(a && a.source === 'garmin' && srv()) };
+  // auch ältere, direkt von Garmin geladene Aktivitäten findet Intervals.icu über die Startzeit
+  ACT = { start, date, act: a, data: null, err: null, loading: !!(a && (a.source === 'intervals' || a.source === 'garmin') && srv() && srv().connections.quelle) };
   renderAct();
   if (!ACT.loading) return;
   try {
-    const r = await fetch('/api/garmin/activity?start=' + encodeURIComponent(start)); const j = await r.json();
+    const r = await fetch('/api/quelle/aktivitaet?start=' + encodeURIComponent(start)); const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Details nicht verfügbar');
     if (ACT && ACT.start === start) { ACT.data = j; ACT.loading = false; renderAct(); }
   } catch (e) { if (ACT && ACT.start === start) { ACT.err = e.message; ACT.loading = false; renderAct(); } }
@@ -497,9 +519,9 @@ function renderAct() {
     kv('Runden', s.num_laps || null)
   ].join('');
   let body = '';
-  if (ACT.loading) body = '<p class="ink2"><span class="spin"></span> Details werden aus der Garmin-Datenbank geladen …</p>';
+  if (ACT.loading) body = '<p class="ink2"><span class="spin"></span> Details werden von Intervals.icu geladen …</p>';
   else if (ACT.err) body = `<p class="small" style="color:var(--bad)">${esc(ACT.err)}</p>`;
-  else if (!D) body = '<p class="small muted">Für diese Aktivität gibt es keine Detaildaten (nicht aus Garmin importiert).</p>';
+  else if (!D) body = '<p class="small muted">Für diese Aktivität gibt es keine Detaildaten (nur mit verbundenem Intervals.icu).</p>';
   if (D) {
     const ser = D.series || [];
     const hr = miniChart(ser.map(p => ({ x: p.t, y: p.hr })), { color: 'var(--bad)', label: 'Pulskurve', fmt: v => Math.round(v), area: true });
@@ -519,11 +541,11 @@ function renderAct() {
     const lp = D.laps || [];
     if (lp.length > 1) {
       const IN = { warmup: 'Einlaufen', cooldown: 'Auslaufen', active: 'Belastung', rest: 'Pause', recovery: 'Erholung', interval: 'Belastung' };
-      body += sec('Runden (Uhr)', `<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Typ</th><th class="num">Strecke</th><th class="num">Zeit</th><th class="num">${run ? 'Pace' : 'km/h'}</th><th class="num">Ø HF</th><th class="num">Max HF</th><th class="num">Kadenz</th>${lp.some(l => l.power) ? '<th class="num">Watt</th>' : ''}</tr></thead><tbody>
+      body += sec(D.lapsLabel || 'Runden (Uhr)', `<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Typ</th><th class="num">Strecke</th><th class="num">Zeit</th><th class="num">${run ? 'Pace' : 'km/h'}</th><th class="num">Ø HF</th><th class="num">Max HF</th><th class="num">Kadenz</th>${lp.some(l => l.power) ? '<th class="num">Watt</th>' : ''}</tr></thead><tbody>
         ${lp.map(l => `<tr><td class="mono">${l.index + 1}</td><td class="small">${esc(IN[l.intensity] || l.intensity || '')}</td><td class="num mono">${l.distance ? (l.distance >= 1000 ? fmtNum(l.distance / 1000, 2) + ' km' : Math.round(l.distance) + ' m') : '–'}</td><td class="num mono">${E.fmtTime(l.duration)}</td><td class="num mono">${l.distance && l.duration ? (run ? E.fmtPace(l.duration / (l.distance / 1000)) : fmtNum(l.distance / l.duration * 3.6, 1)) : '–'}</td><td class="num mono">${l.hr || '–'}</td><td class="num mono">${l.maxHr || '–'}</td><td class="num mono">${l.cadence ? Math.round(l.cadence) : '–'}</td>${lp.some(x => x.power) ? `<td class="num mono">${l.power ? Math.round(l.power) : '–'}</td>` : ''}</tr>`).join('')}
         </tbody></table></div>`);
     }
-    if (s.device_product) body += `<p class="small muted">Gerät: ${esc(s.device_product)}${s.garmin_activity_id ? ` · <a href="https://connect.garmin.com/modern/activity/${s.garmin_activity_id}" target="_blank" rel="noopener">in Garmin Connect öffnen</a>` : ''}</p>`;
+    if (s.device_product || s.intervals_id) body += `<p class="small muted">${s.device_product ? 'Gerät: ' + esc(s.device_product) : ''}${s.intervals_id ? ` · <a href="https://intervals.icu/activities/${encodeURIComponent(s.intervals_id)}" target="_blank" rel="noopener">in Intervals.icu öffnen</a>` : ''}${s.garmin_activity_id ? ` · <a href="https://connect.garmin.com/modern/activity/${encodeURIComponent(s.garmin_activity_id)}" target="_blank" rel="noopener">in Garmin Connect öffnen</a>` : ''}</p>`;
   }
   const title = s.name || a.name || SPORT_DE[a.sport] || 'Aktivität';
   host.innerHTML = `<div class="sheet-bg" data-act="close-act"><div class="sheet act-sheet" role="dialog" aria-modal="true" aria-label="Aktivität">
@@ -925,6 +947,35 @@ function coachTools(markChanged) {
   ];
 }
 
+/** Zugriff des Coaches auf Intervals.icu (Kalender, Uhr-Workouts, Lauf-Details); nur wenn verbunden */
+async function api(url, init) {
+  const r = await fetch(url, init); const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status);
+  return j;
+}
+async function planWritten() { const q = writeQueue.plan; while (q && (q.running || q.pending)) await (q.running || new Promise(r => setTimeout(r, 50))); }
+function intervalsTools() {
+  return [
+    { name: 'intervals_calendar', description: 'Liest den Kalender in Intervals.icu zwischen zwei Daten (YYYY-MM-DD, höchstens ein Jahr). Liefert je Eintrag id, date, category (WORKOUT = geplantes Workout, das Intervals.icu an die Uhr bzw. Garmin Connect schickt; außerdem NOTE, RACE_A usw.), name und laufwerk (true = von Laufwerk aus dem Plan gesendet).',
+      inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
+      execute: async i => (await api(`/api/quelle/kalender?from=${encodeURIComponent(i.from)}&to=${encodeURIComponent(i.to)}`)).events },
+    { name: 'intervals_delete', description: 'Löscht Einträge aus dem Intervals.icu-Kalender per id (vorher mit intervals_calendar holen). Ob ein Workout danach auch aus Garmin Connect verschwindet, entscheidet Intervals.icu; der Athlet soll es dort prüfen. Workouts mit laufwerk=true kommen beim nächsten Senden zurück, solange der Tag im Laufwerk-Plan steht; dauerhaft weg nur mit remove_workout im Plan.',
+      inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'integer' } } }, required: ['ids'] },
+      execute: async i => api('/api/quelle/kalender', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: i.ids }) }) },
+    { name: 'intervals_send_plan', description: 'Sendet die geplanten Einheiten der nächsten Tage aus dem Laufwerk-Plan jetzt an Intervals.icu (von dort an die Uhr). Ohne diesen Aufruf passiert das erst beim nächsten Synchronisieren. Entfernt dort auch Laufwerk-Workouts, die nicht mehr im Plan stehen.',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => { if (!S.plan) return { error: 'Kein Plan vorhanden' }; await planWritten(); const k = await api('/api/quelle/plan', { method: 'POST' }); srv().connections.quelleLastUpload = new Date().toISOString(); return k; } },
+    { name: 'activity_details', description: 'Details der Läufe an einem Datum (YYYY-MM-DD) aus Intervals.icu: Kilometer-Splits, Runden bzw. Intervalle mit Pace und Puls.',
+      inputSchema: { type: 'object', properties: { date: { type: 'string' } }, required: ['date'] },
+      execute: async i => {
+        const acts = S.activities.filter(a => a.date === String(i.date) && a.start).slice(0, 3);
+        if (!acts.length) return { error: 'Keine Aktivität an diesem Tag' };
+        return Promise.all(acts.map(a => api('/api/quelle/aktivitaet?start=' + encodeURIComponent(a.start))
+          .then(d => ({ name: a.name, sport: a.sport, summary: d.summary, splits: d.splits, laps: d.laps }), e => ({ name: a.name, error: e.message }))));
+      } }
+  ];
+}
+
 async function coachSend(text) {
   text = String(text || '').trim();
   if (!text || !CAP.sample || S.coachBusy) return;
@@ -940,7 +991,8 @@ async function coachSend(text) {
   let snapshot = null;
   const mark = () => { if (!snapshot) snapshot = JSON.stringify(S.plan); };
   const opts = { mode: 'coach', signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'); if (el) { el.innerHTML = mdLite(t); scrollChat(); } } };
-  if (S.plan && CAP.tools) { opts.tools = coachTools(mark); }
+  const tools = CAP.tools ? (S.plan ? coachTools(mark) : []).concat(srv()?.connections?.quelle ? intervalsTools() : []) : [];
+  if (tools.length) opts.tools = tools;
   try {
     const res = await CAP.sample(history, opts); // the server adds system prompt + RAG context
     log.push({ role: 'assistant', content: res.text, t: Date.now(), sources: res.sources || null });
@@ -984,7 +1036,7 @@ function viewDaten() {
       ${measuredMax && !G.maxHr ? `<span>Höchste gemessene HF in deinen Aktivitäten: <b class="mono">${measuredMax}</b> (gemessen; die echte Max-HF kann höher liegen).</span>` : ''}
       ${ageMax && !G.maxHr ? `<span>Altersformel (Tanaka): <b class="mono">${ageMax}</b> (geschätzt, Streuung ±10 Schläge).</span>` : ''}
       ${bmi ? `<span>BMI: <b class="mono">${fmtNum(bmi, 1)}</b> (berechnet).</span>` : ''}
-      ${G.restHr ? '' : '<span>Ruhepuls und Gewicht liefert die Garmin-Anbindung nicht – bitte selbst eintragen.</span>'}
+      ${G.restHr ? '' : '<span>Ruhepuls und Gewicht liefert die Datenquelle nicht – bitte selbst eintragen.</span>'}
     </div>
   </section>
 
@@ -1007,7 +1059,7 @@ function viewDaten() {
 
   <section class="card stack" style="gap:12px"><div><span class="eyebrow">Leistungsdiagnostik</span><h3>Bestleistungen</h3></div>
     <div class="tbl-wrap"><table><thead><tr><th>Datum</th><th>Strecke</th><th class="num">Zeit</th><th>Quelle</th><th></th></tr></thead><tbody>
-    ${S.derived.efforts.map((e, i) => `<tr><td class="mono">${esc(e.date || '–')}</td><td>${esc(E.distLabel(e.distance))}</td><td class="num mono">${E.fmtTime(e.time)}</td><td class="small muted">${e.source === 'activity' ? 'automatisch' : e.source === 'garmin' ? '' : 'manuell'}</td><td>${e.source !== 'manual' ? '' : `<button class="btn ghost small" data-act="del-effort" data-i="${i}" aria-label="Löschen">✕</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Noch keine.</td></tr>'}
+    ${S.derived.efforts.map((e, i) => `<tr><td class="mono">${esc(e.date || '–')}</td><td>${esc(E.distLabel(e.distance))}</td><td class="num mono">${E.fmtTime(e.time)}</td><td class="small muted">${e.source === 'activity' ? 'automatisch' : e.source === 'pb' ? 'bestätigt' : e.source === 'garmin' ? '' : 'manuell'}</td><td>${e.source !== 'manual' && e.source !== 'pb' ? '' : `<button class="btn ghost small" data-act="del-effort" data-i="${i}" aria-label="Löschen">✕</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Noch keine.</td></tr>'}
     </tbody></table></div>
     <div class="fgrid">
       <label class="f">Strecke<select id="ef-dist" data-ef="dist">${distOpts(EF.dist)}</select></label>
@@ -1065,10 +1117,10 @@ function connectionsHtml() {
       <div class="row" style="margin-top:10px"><button class="btn" data-act="kb-rebuild" ${KB.busy ? 'disabled' : ''}>Wissensbasis neu aufbauen</button></div>`;
   }
   const when = t => t ? `<span class="small muted">${esc(new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</span>` : '';
-  const gm = sv ? connRow('Garmin (garmin-mcp)', c.garmin,
-      c.garmin ? `<button class="btn" data-act="gm-sync" ${GM.busy ? 'disabled' : ''}>${GM.busy ? '<span class="spin"></span>' : 'Synchronisieren'}</button>` : '<span class="small muted">~/garmin-mcp nicht gefunden</span>',
-      when(c.garminLastSync), ['eingerichtet', 'nicht eingerichtet'])
-    + (c.garmin ? `<p class="small muted" style="margin-top:8px">Synchronisieren holt neue Aktivitäten und legt die geplanten Einheiten der nächsten 14 Tage als Workouts („LW · …“) in deinen Garmin-Kalender. Geänderte Einheiten werden ersetzt, nichts doppelt; eigene Garmin-Workouts bleiben unberührt. ${c.garminLastUpload ? 'Zuletzt an Garmin gesendet: ' + esc(new Date(c.garminLastUpload).toLocaleString('de-DE')) : ''}</p>` : '') : '';
+  const gm = sv ? connRow('Intervals.icu' + (c.quelleName ? ` <span class="small muted">${esc(c.quelleName)}</span>` : ''), c.quelle,
+      c.quelle ? `<button class="btn" data-act="gm-sync" ${GM.busy ? 'disabled' : ''}>${GM.busy ? '<span class="spin"></span>' : 'Synchronisieren'}</button><button class="btn" data-act="gm-disconnect" ${GM.busy ? 'disabled' : ''}>Trennen</button>` : '',
+      c.quelleLastSync ? ' ' + when(c.quelleLastSync) : '')
+    + (c.quelle ? `<p class="small muted" style="margin-top:8px">Synchronisieren holt neue Aktivitäten und legt die geplanten Einheiten der nächsten 14 Tage als Workouts („LW · …“) in deinen Intervals.icu-Kalender; von dort gehen sie an deine Uhr. Geänderte Einheiten werden ersetzt, nichts doppelt; eigene Workouts bleiben unberührt. ${c.quelleLastUpload ? 'Zuletzt gesendet: ' + esc(new Date(c.quelleLastUpload).toLocaleString('de-DE')) : ''}</p>` : `<div style="margin-top:8px">${gmConnectHtml()}</div>`) : '';
   return `<section class="card"><h3 style="margin-bottom:6px">Verbindungen</h3><div>
     <div><div class="eyebrow" style="margin-top:6px">Trainingsdaten</div>${gm}${sv ? `<p class="small" style="margin-top:8px"><a class="btn" href="/api/vault.zip" download>Vault herunterladen</a></p>` : ''}${sv && sv.account ? `<p class="small" style="margin-top:8px">${esc(sv.account.email)} · <button class="btn" data-act="logout">Abmelden</button></p>` : ''}${sv && sv.dataDir ? `<p class="small muted" style="margin-top:8px">Vault: <span class="mono">${esc(sv.dataDir)}</span></p>` : ''}${sv && sv.problems && sv.problems.length ? `<p class="small" style="margin-top:8px;color:var(--bad)">Nicht gelesen:<br>${sv.problems.map(esc).join('<br>')}</p>` : ''}</div>
   </div></section>`;
@@ -1084,58 +1136,69 @@ async function kbRebuild() {
 }
 async function reloadFromServer() { await loadStored(); derive(); render(); }
 
-// Garmin über garmin-mcp: busy = false | 'down' | 'up'
+// Datenquelle Intervals.icu (verbindet Garmin, Coros, Polar, Suunto …): busy = false | 'down' | 'up'
 const GM = { busy: false };
 function gmButtons() {
   const box = $('#gm-btns'); const sv = srv();
+  const out = $('#logout-btns'); if (out) out.hidden = !(sv && sv.account);
   if (!box) return;
-  box.hidden = !(sv && sv.connections && sv.connections.garmin);
+  box.hidden = !(sv && sv.connections && sv.connections.quelle);
   const b = box.querySelector('button');
   if (b) { b.disabled = !!GM.busy; b.innerHTML = GM.busy ? '<span class="spin"></span> synchronisiert …' : '<span aria-hidden="true">⇅</span> Synchronisieren'; }
 }
-// Garmin verbinden: Zugangsdaten (+ Zwei-Faktor-Code) gehen einmal an den Server; gespeichert wird nur das Login-Token
-const GMC = { step: 'form', busy: false, err: '' };
+// Verbinden: Athleten-ID und API-Schlüssel gehen einmal an den Server und werden nur dort gespeichert
+const GMC = { busy: false, err: '' };
 function gmConnectHtml() {
-  const f = GMC.step === 'mfa'
-    ? `<label class="small">Code aus der Garmin-Nachricht</label><input id="gmc-code" inputmode="numeric" autocomplete="one-time-code">`
-    : `<input id="gmc-email" type="email" placeholder="Garmin-E-Mail" autocomplete="off"><input id="gmc-pw" type="password" placeholder="Garmin-Passwort" autocomplete="off">`;
-  return `<div class="stack"><b>Garmin verbinden</b>${f}<button class="btn primary" data-act="gm-connect" ${GMC.busy ? 'disabled' : ''}>${GMC.busy ? '<span class="spin"></span> verbindet …' : GMC.step === 'mfa' ? 'Bestätigen' : 'Mit Garmin verbinden'}</button>${GMC.err ? `<p class="small" style="color:var(--bad)">${esc(GMC.err)}</p>` : ''}</div>`;
+  return `<div class="stack"><b>Intervals.icu verbinden</b>
+    <ol class="small muted" style="margin:0;padding-left:18px">
+      <li>Kostenloses Konto bei <a href="https://intervals.icu" target="_blank" rel="noopener">intervals.icu</a> anlegen.</li>
+      <li>Dort unter Einstellungen → Verbindungen deine Uhr verbinden (Garmin, Coros, Polar, Suunto …; Strava-Aktivitäten gibt Intervals.icu nicht weiter), für Workouts auf der Uhr „Geplante Trainingseinheiten hochladen“ aktivieren.</li>
+      <li>In den <a href="https://intervals.icu/settings" target="_blank" rel="noopener">Einstellungen</a> ganz unten unter „Developer Settings“ einen API-Schlüssel erzeugen und hier eintragen.</li>
+    </ol>
+    <input id="gmc-key" type="password" placeholder="API-Schlüssel" autocomplete="off" aria-label="API-Schlüssel">
+    <button class="btn primary" data-act="gm-connect" ${GMC.busy ? 'disabled' : ''}>${GMC.busy ? '<span class="spin"></span> prüft …' : 'Verbinden'}</button>${GMC.err ? `<p class="small" style="color:var(--bad)">${esc(GMC.err)}</p>` : ''}</div>`;
 }
+async function refreshMe() { const me = await (await fetch('/api/me')).json(); Object.assign(srv(), { connections: me.connections }); }
 async function gmConnect() {
   if (GMC.busy) return;
-  const body = GMC.step === 'mfa' ? { code: ($('#gmc-code') || {}).value } : { email: ($('#gmc-email') || {}).value, password: ($('#gmc-pw') || {}).value };
+  const body = { athleteId: '0', key: ($('#gmc-key') || {}).value }; // 0 = Athlet des Schlüssels
   GMC.busy = true; GMC.err = ''; render();
   try {
-    const r = await fetch('/api/garmin/connect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch('/api/quelle/verbinden', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
-    if (!r.ok) { GMC.step = 'form'; throw new Error(j.error || 'Fehler'); }
-    if (j.mfa) GMC.step = 'mfa';
-    else { GMC.step = 'form'; const me = await (await fetch('/api/me')).json(); Object.assign(srv(), { connections: me.connections, available: me.available }); GMC.busy = false; gmButtons(); toast('Garmin verbunden'); return gmSync(); }
+    if (!r.ok) throw new Error(j.error || 'Fehler');
+    await refreshMe(); GMC.busy = false; gmButtons(); toast('Intervals.icu verbunden' + (j.name ? ': ' + j.name : '')); return gmSync();
   } catch (e) { GMC.err = e.message; }
   GMC.busy = false; render();
 }
-/** Ein Klick: neue Aktivitäten von Garmin holen, dann geplante Einheiten (14 Tage) an Garmin senden */
+async function gmDisconnect() {
+  if (!confirm('Verbindung zu Intervals.icu trennen? Der API-Schlüssel wird gelöscht, deine übernommenen Aktivitäten bleiben.')) return;
+  await fetch('/api/quelle/verbinden', { method: 'DELETE' });
+  await refreshMe(); gmButtons(); render(); toast('Intervals.icu getrennt');
+}
+/** Ein Klick: neue Aktivitäten holen, dann geplante Einheiten (14 Tage) als Workouts an Intervals.icu senden, von dort gehen sie an die Uhr */
 async function gmSync() {
   if (GM.busy) return;
   GM.busy = 'down'; S.syncing = true; gmButtons(); render();
   const msgs = [];
   try {
-    const r = await fetch('/api/garmin/download', { method: 'POST' }); const j = await r.json();
+    const r = await fetch('/api/quelle/laden', { method: 'POST' }); const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Laden fehlgeschlagen');
-    srv().connections.garminLastSync = new Date().toISOString();
+    srv().connections.quelleLastSync = new Date().toISOString();
     msgs.push(j.added ? `${j.added} neue Aktivitäten` : 'keine neuen Aktivitäten');
+    if (j.syncError) msgs.push('Download unvollständig: ' + j.syncError);
     S.syncing = false; await reloadFromServer();
     if (S.plan) {
       GM.busy = 'up'; gmButtons();
-      const u = await fetch('/api/garmin/upload', { method: 'POST' }); const k = await u.json();
-      if (!u.ok) throw new Error(k.error || 'Hochladen fehlgeschlagen');
-      srv().connections.garminLastUpload = new Date().toISOString();
+      const u = await fetch('/api/quelle/plan', { method: 'POST' }); const k = await u.json();
+      if (!u.ok) throw new Error(k.error || 'Senden fehlgeschlagen');
+      srv().connections.quelleLastUpload = new Date().toISOString();
       const err = (k.errors || []).length;
-      msgs.push(k.created || k.deleted ? `${k.created} Workouts an Garmin${k.deleted ? `, ${k.deleted} ersetzt` : ''}` : 'Plan auf Garmin aktuell');
+      msgs.push(k.created || k.deleted ? `${k.created} Workouts gesendet${k.deleted ? `, ${k.deleted} entfernt` : ''}` : 'Plan aktuell');
       if (err) msgs.push(`${err} Einheit(en) nicht übertragbar: ${k.errors.map(x => x.date + ' ' + x.error).join('; ')}`);
     }
-    toast('Garmin: ' + msgs.join(' · '));
-  } catch (e) { toast('Garmin: ' + (msgs.length ? msgs.join(' · ') + ' · ' : '') + e.message); }
+    toast('Intervals.icu: ' + msgs.join(' · '));
+  } catch (e) { toast('Intervals.icu: ' + (msgs.length ? msgs.join(' · ') + ' · ' : '') + e.message); }
   finally { GM.busy = false; S.syncing = false; gmButtons(); render(); }
 }
 async function handleFiles(files) {
@@ -1217,9 +1280,23 @@ document.addEventListener('click', e => {
     case 'chat-del': S.confirmChatDel = true; render(); break;
     case 'chat-del-no': S.confirmChatDel = false; render(); break;
     case 'gm-connect': gmConnect(); break;
+    case 'gm-disconnect': gmDisconnect(); break;
     case 'logout': fetch('/api/auth/logout', { method: 'POST' }).then(() => location.reload()); break;
     case 'chat-del-yes': S.confirmChatDel = false; S.chats = S.chats.filter(c => c.id !== S.chatId); openChat((S.chats.slice().sort((a, b) => b.updated - a.updated)[0] || {}).id); save('chat'); render(); toast('Chat gelöscht'); break;
     case 'undo-plan': if (S.planUndo) { S.plan = JSON.parse(S.planUndo); S.planUndo = null; save('plan'); render(); toast('Planänderungen zurückgenommen'); } break;
+    case 'pb-accept': { const c = pbList().find(x => x.act === el.dataset.k); if (c) pbTake(c.act, c.distance, c.time); break; }
+    case 'pb-edit': { const c = pbList().find(x => x.act === el.dataset.k); if (c) { PB = { k: c.act, km: String(c.distance / 1000).replace('.', ','), time: E.fmtTime(c.time) }; render(); } break; }
+    case 'pb-cancel': PB = null; render(); break;
+    case 'pb-save': {
+      const distance = (parseFloat(String(PB.km).replace(',', '.')) || 0) * 1000, time = E.parseTime(PB.time);
+      if (!(distance > 0) || !(time > 0)) { toast('Bitte Strecke und Zeit angeben.'); break; }
+      pbTake(el.dataset.k, distance, time); break;
+    }
+    case 'pb-dismiss': {
+      const c = pbList().find(x => x.act === el.dataset.k); if (!c) break;
+      S.profile.pbDismissed = (S.profile.pbDismissed || []).concat([{ distance: c.distance, time: c.time, act: c.act }]);
+      save('profile'); render(); break;
+    }
     case 'add-effort': {
       const distance = distFrom(EF.dist, EF.km), time = E.parseTime(EF.time);
       if (!(distance > 0) || !(time > 0)) { toast('Bitte Strecke und Zeit angeben.'); break; }
@@ -1265,6 +1342,7 @@ document.addEventListener('input', e => {
   if (t.dataset.w != null) { W[t.dataset.w] = t.value; W.preCheck = null; W.suggest = null; }
   if (t.dataset.s != null && SHEET) SHEET[t.dataset.s] = t.value;
   if (t.dataset.ef != null) EF[t.dataset.ef] = t.value;
+  if (t.dataset.pb != null && PB) PB[t.dataset.pb] = t.value;
   if (t.dataset.hi != null) HI[t.dataset.hi] = t.value;
   if (t.dataset.ck != null && CK) { CK[t.dataset.ck] = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value; const o = $('#ckv-' + t.dataset.ck); if (o) o.textContent = t.value; }
 });

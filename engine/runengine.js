@@ -1050,6 +1050,28 @@
     return out;
   }
 
+  /** Standard distances for best times; a run counts when its GPS distance is -1 %…+5 % of it */
+  const PB_DISTANCES = [5000, 10000, 21097.5, 42195];
+  const actKey = a => a.start || `${a.date}/${Math.round(a.distance)}`;
+
+  /**
+   * New best-time suggestions from activities: per standard distance the fastest run that beats
+   * every best time already stored (efforts) and every rejected suggestion (dismissed: [{ act, distance, time }]).
+   * So rejecting a suggestion only lets faster runs through later, not the next slower one.
+   */
+  function pbCandidates(activities, efforts, dismissed) {
+    const known = (efforts || []).concat(dismissed || []);
+    const used = new Set(known.map(e => e.act).filter(Boolean));
+    const out = [];
+    PB_DISTANCES.forEach(d => {
+      const best = known.filter(e => Math.abs(e.distance - d) <= d * 0.05).reduce((m, e) => Math.min(m, e.time), Infinity);
+      const a = activities.filter(x => x.sport === 'run' && x.duration > 0 && x.distance >= d * 0.99 && x.distance <= d * 1.05 && !used.has(actKey(x)))
+        .sort((x, y) => x.duration - y.duration)[0];
+      if (a && a.duration < best) out.push({ distance: d, time: a.duration, date: a.date, act: actKey(a), actDistance: a.distance, name: a.name || '' });
+    });
+    return out;
+  }
+
   // ------------------------------------------------------ 10. Readiness
   function readiness(checkin, metrics, baselineRhr) {
     if (!checkin) return null;
@@ -1126,7 +1148,7 @@
     return { buildWeeks: Math.max(0, N - T), fromWeek: Math.max(1, T - N + 1) };
   }
 
-  /** Garmin's values (web/scripts/garmin_bridge.py metrics) replace the engine's own estimates:
+  /** Values from the watch (Intervals.icu, earlier directly from Garmin) replace the engine's own estimates:
    *  threshold pace and HR, max/rest HR, HR zones, race predictions (which then define CS and
    *  through it the pace zones) and VO2max. */
   function applyGarmin(profile, g) {
@@ -1146,7 +1168,9 @@
     today = isoDate(today || new Date());
     const gm = garmin ? applyGarmin(profile, garmin) : null;
     if (gm) profile = gm.profile;
-    const efforts = gm && gm.efforts.length ? gm.efforts : (profile.efforts || []).concat(bestEffortsFromActivities(activities, today));
+    // Best times the athlete entered or confirmed win; the automatic estimate only fills in when there are none
+    const own = profile.efforts || [];
+    const efforts = gm && gm.efforts.length ? gm.efforts : own.length ? own : bestEffortsFromActivities(activities, today);
     const perf = fitCriticalSpeed(efforts);
     const w = weeklySeries(activities, today, 12);
     const kmAvg4 = mean(w.slice(-4).map(x => x.km));
@@ -1174,7 +1198,7 @@
     parseWorkout, validateDsl, resolveTarget, estimateWorkout, describeWorkout,
     annotatePlan, planDayByDate,
     fitCrc, encodeFitWorkout, encodeZwo, encodeIcs, zip, crc32, exportBundle, safeName,
-    parseCSV, importCsv, decodeFitActivity, importGpx, mergeActivities, ACT_FIELDS, packAct, unpackAct, bestEffortsFromActivities, sportOf,
+    parseCSV, importCsv, decodeFitActivity, importGpx, mergeActivities, ACT_FIELDS, packAct, unpackAct, bestEffortsFromActivities, pbCandidates, sportOf,
     readiness, TEMPLATE_CATALOG, pickTemplate, validateTemplate, checkPrerequisites, templateWeekMap
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

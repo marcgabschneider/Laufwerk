@@ -1,30 +1,31 @@
 # Laufwerk
 
-Lokales Lauf-Dashboard mit Garmin-Anbindung und KI-Coach. Läuft komplett auf deinem Rechner.
+Lokales Lauf-Dashboard mit KI-Coach. Aktivitäten kommen über Intervals.icu von Garmin, Coros, Polar, Suunto und anderen Uhren. Läuft auf deinem Rechner; Trainingsdaten laufen über Intervals.icu.
 
 - **Übersicht:** Check-in, heutige Einheit, Wochenumfang, Intensitätsverteilung, Fitness/Ermüdung (CTL/ATL/TSB), Leistung & Prognosen, Pace-Zonen, VO₂max-Schätzung (VDOT)
 - **Kalender:** geplante und erledigte Einheiten; Klick auf eine Aktivität zeigt alle Werte, Puls-/Pace-/Höhen-/Leistungskurve, km-Splits und Runden der Uhr
 - **Plan:** die KI erstellt den kompletten Trainingsplan aus deinen Daten, Zielen, Zeitfenstern und Wünschen
 - **Coach:** Chat mit einem KI-Ausdauercoach, der deine Daten kennt und den Plan direkt anpassen kann
-- **Synchronisieren:** ein Klick holt neue Aktivitäten von Garmin und legt die nächsten 14 Tage als Workouts in deinen Garmin-Kalender
+- **Synchronisieren:** ein Klick holt neue Aktivitäten und legt die nächsten 14 Tage als Workouts in deinen Intervals.icu-Kalender, von dort gehen sie an deine Uhr
 
-> Kein offizielles Garmin-Produkt. Keine medizinische Beratung.
+> Kein offizielles Produkt von Garmin oder Intervals.icu. Keine medizinische Beratung.
 
 ## Wie es funktioniert
 
 ```
-Garmin Connect ──► garmin-mcp (lokal, Python) ──► Laufwerk (lokal, Node.js) ──► Browser
-                                                        │
-                                                        └──► KI: Claude-Abo, Claude API, OpenAI oder lokales Modell
+Uhr (Garmin, Coros, Polar …) ──────► Intervals.icu ──► Laufwerk (lokal, Node.js) ──► Browser
+                                            ▲                 │
+                                            └── Workouts ─────┤
+                                                              └──► KI: Claude-Abo, Claude API, OpenAI oder lokales Modell
 ```
 
-Die Garmin-Anbindung übernimmt **[garmin-mcp](https://github.com/NoaMatout/garmin-mcp)** von NoaMatout. Laufwerk ruft es über ein kleines Brückenskript auf (`web/scripts/garmin_bridge.py`), um Aktivitäten zu lesen und Workouts anzulegen.
+Die Anbindung der Uhren übernimmt **[Intervals.icu](https://intervals.icu)** (kostenlos). Jeder Nutzer verbindet dort seine Uhr oder App und trägt seinen persönlichen API-Schlüssel in Laufwerk ein. Laufwerk liest darüber Aktivitäten und Leistungswerte und schreibt den Plan als Workouts in den Intervals.icu-Kalender; Intervals.icu gibt sie an die Uhr weiter.
 
 ## Voraussetzungen
 
 - macOS oder Linux
 - `git`, `curl`
-- [uv](https://docs.astral.sh/uv/) (für garmin-mcp; installiert Python 3.12 bei Bedarf selbst)
+- ein kostenloses Konto bei [Intervals.icu](https://intervals.icu)
 - eine KI, eine der folgenden:
   - **Claude-Abo** über [Claude Code](https://docs.claude.com/en/docs/claude-code) (kein API-Schlüssel nötig)
   - **Claude API** oder **OpenAI/ChatGPT API** (API-Schlüssel, Abrechnung pro Nutzung)
@@ -40,30 +41,11 @@ git clone https://github.com/marcgabschneider/Laufwerk.git laufwerk
 cd laufwerk
 ```
 
-### 2. garmin-mcp installieren und bei Garmin anmelden
+### 2. Intervals.icu einrichten
 
-```bash
-git clone https://github.com/NoaMatout/garmin-mcp.git ~/garmin-mcp
-cd ~/garmin-mcp
-uv sync
-uv run garmin-mcp setup
-```
-
-`setup` fragt nach deinen Garmin-Zugangsdaten (Eingabe unsichtbar, inkl. Zwei-Faktor-Code), legt die lokale Datenbank an und lädt erste Aktivitäten. Danach kannst du das Passwort aus `~/garmin-mcp/.env` löschen – das gespeicherte Token reicht.
-
-Damit Laufwerk Workouts an Garmin senden darf, in `~/garmin-mcp/.env` setzen:
-
-```
-GARMIN_ENABLE_WRITES=true
-```
-
-Mehr Aktivitäten nachladen (optional):
-
-```bash
-cd ~/garmin-mcp && uv run garmin-mcp sync --limit 200
-```
-
-Liegt garmin-mcp woanders, den Pfad später in `web/.env.local` als `GARMIN_MCP_DIR` eintragen.
+1. Konto auf [intervals.icu](https://intervals.icu) anlegen.
+2. Einstellungen → Verbindungen: deine Uhr verbinden (Garmin Connect, Coros, Polar, Suunto, Wahoo …). Strava allein reicht nicht: Strava-Aktivitäten gibt Intervals.icu über die API nicht weiter. Für Workouts auf der Uhr „Geplante Trainingseinheiten hochladen“ aktivieren. Ältere Aktivitäten holst du dort mit „Alte Daten herunterladen“.
+3. Einstellungen → ganz unten „Developer Settings“ → API-Schlüssel erzeugen. Den Schlüssel trägst du später in Laufwerk ein.
 
 ### 3. KI vorbereiten (nur für das Claude-Abo)
 
@@ -86,10 +68,10 @@ Beim ersten Start: Node.js einrichten (falls nötig), KI auswählen, Pakete inst
 
 ### 5. Einrichten in der App
 
-1. **Synchronisieren** (oben rechts) – lädt deine Garmin-Aktivitäten.
+1. **Registrieren**, dann **API-Schlüssel** von Intervals.icu eintragen und **Verbinden** – deine Aktivitäten werden geladen.
 2. **Einstellungen → Nutzerprofil** – Alter, Größe, Gewicht, Max-HF, Ruhe-HF eintragen.
 3. **Plan** – Ziel, Datum, optional Zielzeit oder Modus (Locker/Base/All-in), Lauftage, Zeit pro Wochentag und Wünsche angeben → **Plan erstellen**.
-4. **Synchronisieren** – die nächsten 14 Tage landen als Workouts (`LW · …`) in deinem Garmin-Kalender.
+4. **Synchronisieren** – die nächsten 14 Tage landen als Workouts (`LW · …`) im Intervals.icu-Kalender und auf deiner Uhr.
 
 ## Konfiguration
 
@@ -100,8 +82,7 @@ Beim ersten Start: Node.js einrichten (falls nötig), KI auswählen, Pakete inst
 | `LLM_API_STYLE` | `claude-cli` (Claude-Abo), `anthropic` (Claude API), `openai` (OpenAI und kompatible Endpunkte) |
 | `LLM_MODEL` | Modell, z. B. `sonnet` bei `claude-cli` |
 | `LLM_BASE_URL`, `LLM_API_KEY` | Endpunkt und Schlüssel für API-Varianten |
-| `GARMIN_MCP_DIR` | Ordner von garmin-mcp (Standard `~/garmin-mcp`) |
-| `GARMIN_UPLOAD_DAYS` | Tage ab heute, die an Garmin gesendet werden (Standard 14) |
+| `LAUFWERK_UPLOAD_DAYS` | Tage ab heute, die als Workouts gesendet werden (Standard 14) |
 | `LAUFWERK_DATA_DIR` | Datenordner (Standard `web/data`) |
 
 Websuche beim Plan erstellen: Findet der Planer keinen Plan im eingebauten Katalog (laufszene.de, 10 km, Halbmarathon, Marathon), sucht die KI selbst im Web. Das geht mit `claude-cli`, `anthropic` (Websuche und Web-Fetch müssen in der Anthropic Console für die Organisation erlaubt sein), OpenAI (`https://api.openai.com/v1`) und Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`, gleicher Schlüssel). Lokale Modelle und andere Endpunkte haben keine Websuche; dann entsteht der Plan frei.
@@ -111,7 +92,8 @@ Die Prompts für Coach und Planer liegen in `web/prompts/` und können angepasst
 ## Daten und Datenschutz
 
 - Alle Trainingsdaten, Profil, Plan und Chat liegen lokal in `web/data/users/<id>/` (nicht im Git) als Markdown-Notizen: ein Obsidian-Vault (siehe unten).
-- Garmin-Daten und das Login-Token verwaltet garmin-mcp in seinem eigenen Ordner.
+- Der Intervals.icu-API-Schlüssel jedes Nutzers liegt im Klartext in `web/data/users/<id>/.laufwerk/intervals.json` (nicht im Git, nie an den Browser). Wer Zugriff auf den Datenordner hat, kann ihn lesen; Trennen in den Einstellungen löscht ihn.
+- Aktivitäten und Workouts laufen über die Server von Intervals.icu (Bedingungen: [intervals.icu](https://intervals.icu)).
 - Für Coach und Planer werden Zusammenfassungen deiner Trainingsdaten an die gewählte KI geschickt (bei Claude/OpenAI also an deren Server). Mit einem lokalen Modell bleibt alles auf dem Rechner.
 - Backup: Ordner `web/data/` kopieren.
 
@@ -125,14 +107,14 @@ Jeder Nutzer hat einen Vault `web/data/users/<id>/` (lokal ohne Konten: `users/l
 - Alte JSON-Daten übernimmt Laufwerk beim ersten Start in `users/local/` und legt eine Sicherung in `web/data/sicherung-<Datum>/` an.
 - In den Einstellungen lädt jeder Nutzer seinen Vault als ZIP herunter.
 
-Anmeldung: Laufwerk verlangt beim Öffnen immer E-Mail und Passwort (mind. 10 Zeichen), auch lokal. Der Browser merkt sich die Anmeldung 30 Tage. Wer sich mit einer neuen E-Mail registriert, startet mit leerem Laufwerk und verbindet danach Garmin über den Button „Mit Garmin verbinden“ (Garmin-E-Mail, Passwort und ggf. Zwei-Faktor-Code; gespeichert wird nur das Login-Token, nicht das Passwort). Das erste Konto wird Betreiber und übernimmt deine bisherigen Daten. Nach 5 Fehlversuchen in 15 Minuten ist die Anmeldung 15 Minuten gesperrt.
+Anmeldung: Laufwerk verlangt beim Öffnen immer E-Mail und Passwort (mind. 10 Zeichen), auch lokal. Der Browser merkt sich die Anmeldung 30 Tage. Wer sich mit einer neuen E-Mail registriert, startet mit leerem Laufwerk und trägt danach seinen Intervals.icu-API-Schlüssel ein (gespeichert nur auf dem Server, im eigenen Vault). Das erste Konto wird Betreiber und übernimmt deine bisherigen Daten. Nach 5 Fehlversuchen in 15 Minuten ist die Anmeldung 15 Minuten gesperrt.
 
 Gehosteter Betrieb für mehrere Nutzer:
 
 1. Hostnamen freigeben: `LAUFWERK_HOSTS=lauf.example.de` (kommagetrennt), und per HTTPS-Proxy (z. B. Caddy, nginx) mit `X-Forwarded-Proto` ausliefern; dann bekommt das Sitzungs-Cookie `Secure`.
 2. Registrierung ist offen. Mit `LAUFWERK_SIGNUP=invite` geht es nur per Einladung: `cd web && LAUFWERK_URL=https://lauf.example.de npm run nutzer -- einladen name@example.de` (Link einmalig, 7 Tage gültig; braucht die Entwicklungsabhängigkeit `tsx`). Eine Einladung für eine bekannte E-Mail setzt das Passwort neu, der Vault bleibt.
 
-Einschränkungen: Die Garmin-Anbindung nutzt die inoffizielle Anmeldung von garmin-mcp (Garmin bietet für private Apps keine Weiterleitung mit „Autorisieren“-Knopf). Alle Nutzer verwenden die KI-Einstellung des Servers, bei `claude-cli` also das Abo des Betreibers. Bei offener Registrierung kann sich jeder, der die Adresse kennt, registrieren und diese KI nutzen.
+Einschränkungen: Laufwerk nutzt persönliche API-Schlüssel; für eine öffentlich gehostete App mit vielen Nutzern verlangt Intervals.icu eigentlich OAuth. Strava-Aktivitäten gibt Intervals.icu über die API nicht heraus. Der Entwickler von Intervals.icu hat angekündigt, dass der API-Zugriff auf Garmin-Daten eingeschränkt werden könnte; dann bleibt der Datei-Import. Alle Nutzer verwenden die KI-Einstellung des Servers, bei `claude-cli` also das Abo des Betreibers. Bei offener Registrierung kann sich jeder, der die Adresse kennt, registrieren und diese KI nutzen.
 
 ## Projektstruktur
 
@@ -141,10 +123,9 @@ start.sh                  Installation und Start
 frontend/                 Oberfläche (app.html, app.js) – wird zu einer Seite gebaut
 engine/runengine.js       Trainingslogik: Zonen, Belastung, Prognosen, Workout-Notation, FIT-Export
 web/                      Next.js-Server
-  app/api/                Schnittstellen (Daten, KI, Garmin, Import)
-  lib/                    Speicher, KI-Anbindung, Wissensbasis, Garmin-Brücke
+  app/api/                Schnittstellen (Daten, KI, Datenquelle, Import)
+  lib/                    Speicher, KI-Anbindung, Wissensbasis, Intervals.icu-Anbindung
   prompts/                System-Prompts für Coach und Planer
-  scripts/garmin_bridge.py  Aufruf von garmin-mcp
 ```
 
 ## Entwicklung
@@ -162,7 +143,7 @@ npm test        # Engine- und Server-Tests
 
 ## Danke
 
-- [garmin-mcp](https://github.com/NoaMatout/garmin-mcp) für die Garmin-Anbindung
+- [Intervals.icu](https://intervals.icu) für die Anbindung der Uhren und die offene API
 - [Garmin FIT SDK](https://developer.garmin.com/fit/) zum Testen des Workout-Exports
 
 ## Lizenz

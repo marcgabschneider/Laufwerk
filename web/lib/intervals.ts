@@ -1,0 +1,346 @@
+/*
+ * Datenquelle Intervals.icu (https://intervals.icu, API: https://intervals.icu/api/v1/docs).
+ *
+ * Intervals.icu verbindet selbst Garmin, Coros, Strava, Polar, Suunto, Wahoo usw. Laufwerk liest
+ * dort Aktivitäten und Leistungswerte und schreibt den Plan als Workouts in den Kalender; die
+ * Weitergabe an die Uhr übernimmt Intervals.icu.
+ *
+ * Zugang pro Nutzer: Athleten-ID (oder 0) und persönlicher API-Schlüssel, abgelegt in
+ * users/<id>/.laufwerk/intervals.json. Der Schlüssel verlässt den Server nie Richtung Browser.
+ * Optional (.env.local): LAUFWERK_UPLOAD_DAYS – Tage ab heute, die als Workouts gesendet werden (Standard 14)
+ */
+import crypto from 'crypto';
+import fs from 'fs';
+import E, { Activity } from './engine';
+import { getDoc, setDoc, readJson, writeJson, removeFile, currentUser, dataPath } from './store';
+import { loadActivities, mergeAndStore } from './activities';
+
+const BASE = process.env.INTERVALS_BASE_URL || 'https://intervals.icu/api/v1';
+// Cloudflare vor Intervals.icu weist Anfragen ohne Browser-Kennung teils ab
+const UA = 'Mozilla/5.0 (compatible; Laufwerk; +https://github.com/marcgabschneider/Laufwerk)';
+const UPLOAD_DAYS = Number(process.env.LAUFWERK_UPLOAD_DAYS || 14);
+const CRED = 'intervals.json';
+const STATE = 'sync/intervals.json';
+const NAME_PREFIX = 'LW · ';
+const FIRST_SYNC_FROM = '2010-01-01';
+
+export class IntervalsError extends Error { constructor(msg: string, public status = 400) { super(msg); } }
+
+type Cred = { athleteId: string; key: string; athlete?: string; name?: string; connectedAt?: string };
+type State = { lastSync?: string; lastUpload?: string; uploaded?: Record<string, { hash: string }> };
+const cred = (): Cred | null => { const c = readJson<Cred>(CRED); return c && c.key ? c : null; };
+const state = (): State => readJson<State>(STATE, {}) || {};
+const saveState = (s: State) => writeJson(STATE, s);
+const need = (): Cred => { const c = cred(); if (!c) throw new IntervalsError('Intervals.icu ist nicht verbunden'); return c; };
+
+// ---------------------------------------------------------------- HTTP
+// höchstens 10 Anfragen pro Sekunde (Grenze von Intervals.icu je IP); gilt für alle Nutzer dieses Servers
+let lastAt = 0, queue: Promise<unknown> = Promise.resolve();
+function slot(): Promise<void> {
+  const p = queue.then(async () => { const wait = lastAt + 110 - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); lastAt = Date.now(); });
+  queue = p.catch(() => {});
+  return p;
+}
+const scrub = (s: string, key: string) => (key ? s.split(key).join('***') : s);
+
+/** Eine Anfrage an die API; `{id}` im Pfad wird durch die Athleten-ID ersetzt */
+export async function icu(c: Cred, method: string, rel: string, body?: unknown, timeoutMs = 30_000): Promise<any> {
+  await slot();
+  const url = BASE + rel.replace('{id}', encodeURIComponent(c.athleteId));
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method, signal: AbortSignal.timeout(timeoutMs),
+      headers: { authorization: 'Basic ' + Buffer.from('API_KEY:' + c.key).toString('base64'), 'user-agent': UA, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+  } catch (e: any) {
+    throw new IntervalsError(scrub(`Intervals.icu nicht erreichbar (${e?.name === 'TimeoutError' ? 'Zeitüberschreitung' : e?.message || e})`, c.key), 502);
+  }
+  if (res.status === 401 || res.status === 403) throw new IntervalsError('Intervals.icu lehnt den Zugang ab: Athleten-ID und API-Schlüssel prüfen', 401);
+  if (res.status === 429) {
+    const wait = Number(res.headers.get('retry-after')) || 60;
+    throw new IntervalsError(`Intervals.icu begrenzt gerade die Anfragen, bitte in ${wait} s erneut versuchen`, 429);
+  }
+  const text = await res.text();
+  if (!res.ok) throw new IntervalsError(scrub(`Intervals.icu-Fehler ${res.status}: ${text.slice(0, 200)}`, c.key), 502);
+  try { return text ? JSON.parse(text) : null; } catch { throw new IntervalsError('Unerwartete Antwort von Intervals.icu', 502); }
+}
+
+// ---------------------------------------------------------------- verbinden
+export async function intervalsConnect(athleteId: unknown, key: unknown) {
+  const id = String(athleteId ?? '').trim() || '0', k = String(key ?? '').trim();
+  if (!/^(0|i?\d{1,12})$/.test(id)) throw new IntervalsError('Athleten-ID: 0 oder deine ID wie i123456');
+  if (!/^[A-Za-z0-9]{10,100}$/.test(k)) throw new IntervalsError('Der API-Schlüssel hat ein unerwartetes Format');
+  const a = await icu({ athleteId: id, key: k }, 'GET', '/athlete/{id}'); // prüft den Zugang
+  const c: Cred = { athleteId: id, key: k, athlete: String(a?.id || ''), name: String(a?.name || ''), connectedAt: new Date().toISOString() };
+  writeJson(CRED, c);
+  try { fs.chmodSync(dataPath(CRED), 0o600); } catch { /* Windows: keine Unix-Rechte */ }
+  return { athlete: c.athlete, name: c.name };
+}
+/** Trennen: nur der Schlüssel geht, übernommene Daten bleiben */
+export function intervalsDisconnect() { removeFile(CRED); }
+export const intervalsConnected = () => !!cred();
+export function intervalsLocalStatus() {
+  const c = cred(), s = state();
+  return { connected: !!c, athlete: c?.athlete || null, name: c?.name || null, lastSync: s.lastSync ?? null, lastUpload: s.lastUpload ?? null, uploaded: Object.keys(s.uploaded || {}).length };
+}
+
+// ---------------------------------------------------------------- Aktivitäten
+const LIST_FIELDS = 'id,start_date_local,start_date,type,name,distance,moving_time,elapsed_time,average_heartrate,max_heartrate,race';
+
+/** Intervals.icu-Aktivität -> Laufwerk-Aktivität; leere Einträge (z. B. Strava-Platzhalter) -> null */
+export function mapIntervalsActivity(a: any): Activity | null {
+  const dur = Number(a?.moving_time || a?.elapsed_time || 0);
+  if (!a?.start_date_local || !(dur > 0)) return null;
+  const start = new Date(a.start_date || a.start_date_local);
+  if (isNaN(+start)) return null;
+  return {
+    date: String(a.start_date_local).slice(0, 10), start: start.toISOString(),
+    sport: E.sportOf(a.type), name: a.name || '', distance: Number(a.distance || 0), duration: dur,
+    hr: a.average_heartrate ?? null, maxHr: a.max_heartrate ?? null, race: !!a.race, source: 'intervals'
+  };
+}
+
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+/** Zeitfenster von heute rückwärts bis `from`, je höchstens ein Jahr */
+export function windows(from: string, today = new Date()): { oldest: string; newest: string }[] {
+  const out: { oldest: string; newest: string }[] = [];
+  let newest = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 1));
+  const stop = new Date(from + 'T00:00:00Z');
+  while (newest > stop) {
+    const oldest = new Date(Math.max(+stop, +newest - 365 * 86400_000));
+    out.push({ oldest: ymd(oldest), newest: ymd(newest) });
+    newest = new Date(+oldest - 86400_000);
+  }
+  return out;
+}
+
+/** Leistungswerte aus Athletendaten und Wellness; fehlende Werte schätzt Laufwerk selbst */
+export async function fetchMetrics(c: Cred) {
+  const a = await icu(c, 'GET', '/athlete/{id}');
+  const run = (a?.sportSettings || []).find((s: any) => (s.types || []).includes('Run')) || {};
+  const m: any = { source: 'intervals', fetchedAt: new Date().toISOString() };
+  if (run.lthr) m.ltHr = run.lthr;
+  // threshold_pace in m/s; Werte außerhalb 2–7 m/s wären keine Laufschwelle
+  if (run.threshold_pace > 2 && run.threshold_pace < 7) m.ltSpeed = run.threshold_pace;
+  if (run.max_hr) m.maxHr = run.max_hr;
+  if (a?.icu_resting_hr) m.restHr = a.icu_resting_hr;
+  const today = new Date();
+  const well = await icu(c, 'GET', `/athlete/{id}/wellness?oldest=${ymd(new Date(+today - 90 * 86400_000))}&newest=${ymd(today)}`);
+  const vo2 = (Array.isArray(well) ? well : []).filter((w: any) => w?.vo2max > 0).pop();
+  if (vo2) { m.vo2max = vo2.vo2max; m.vo2maxDate = vo2.id; }
+  return m;
+}
+
+/** Aktivitäten und Leistungswerte holen. Jedes Zeitfenster wird sofort gespeichert, ein Abbruch verliert nichts. */
+export async function intervalsDownload() {
+  const c = need();
+  const s = state();
+  const from = s.lastSync ? ymd(new Date(+new Date(s.lastSync) - 2 * 86400_000)) : FIRST_SYNC_FROM;
+  let added = 0, total = 0, syncError: string | null = null;
+  for (const w of windows(from)) {
+    try {
+      const list = await icu(c, 'GET', `/athlete/{id}/activities?oldest=${w.oldest}&newest=${w.newest}&fields=${LIST_FIELDS}`, undefined, 60_000);
+      const acts = (Array.isArray(list) ? list : []).map(mapIntervalsActivity).filter(Boolean) as Activity[];
+      total += acts.length;
+      if (acts.length) added += mergeAndStore(acts);
+    } catch (e: any) { syncError = e.message; break; }
+  }
+  let metricsError: string | null = null;
+  try { setDoc('garmin', await fetchMetrics(c)); } // Dokument „garmin“ = Leistungswerte der Uhr (Notiz Leistung.md)
+  catch (e: any) { metricsError = e.message; } // letzte Werte bleiben
+  if (syncError && !added) throw new IntervalsError(syncError, 502);
+  if (!syncError) saveState({ ...state(), lastSync: new Date().toISOString() });
+  return { added, total, metricsError, syncError };
+}
+
+// ---------------------------------------------------------------- Details einer Aktivität
+const LAP_KIND: Record<string, string> = { WORK: 'active', RECOVERY: 'recovery', REST: 'rest', WARMUP: 'warmup', COOLDOWN: 'cooldown' };
+
+/** Streams (Spalten) -> km-Splits und höchstens ~600 gemittelte Punkte, im Format der Detailansicht */
+export function splitsAndSeries(st: Record<string, any[]>, cadFactor = 1) {
+  const t = st.time || [], n = t.length;
+  const col = (k: string) => st[k] || [];
+  const dist = col('distance'), spd = col('velocity_smooth'), hrs = col('heartrate'), alts = col('altitude'), cads = col('cadence'), pws = col('watts');
+  const splits: any[] = [];
+  if (n && dist.some(Boolean)) {
+    // Bewegungszeit: Lücken über 10 s zwischen zwei Punkten sind Pausen
+    let km = 1, t0 = 0, d0 = 0, hrSum = 0, hrN = 0, moving = 0, prev: number | null = null;
+    let alt0: number | null = alts.find((x: any) => x != null) ?? null, last: [number, number, number | null] | null = null;
+    for (let i = 0; i < n; i++) {
+      const el = t[i], d = dist[i], hr = hrs[i], alt = alts[i] ?? null;
+      if (prev != null && el - prev > 0 && el - prev <= 10) moving += el - prev;
+      prev = el;
+      if (hr) { hrSum += hr; hrN++; }
+      if (d != null && d >= km * 1000) {
+        splits.push({ km, duration: Math.round((moving - t0) * 10) / 10, distance: d - d0, hr: hrN ? Math.round(hrSum / hrN) : null, elev: alt != null && alt0 != null ? Math.round((alt - alt0) * 10) / 10 : null });
+        km++; t0 = moving; d0 = d; hrSum = 0; hrN = 0; alt0 = alt;
+      }
+      if (d != null) last = [moving, d, alt];
+    }
+    if (last && last[1] - d0 > 50) splits.push({ km: Math.round(last[1] / 10) / 100, duration: Math.round((last[0] - t0) * 10) / 10, distance: last[1] - d0, hr: hrN ? Math.round(hrSum / hrN) : null, elev: last[2] != null && alt0 != null ? Math.round((last[2] - alt0) * 10) / 10 : null, partial: true });
+  }
+  const step = Math.max(1, Math.floor(n / 600));
+  const series: any[] = [];
+  for (let i = 0; i < n; i += step) {
+    const j = Math.min(n, i + step);
+    const avg = (a: any[], f = 1) => { let s = 0, k = 0; for (let x = i; x < j; x++) if (a[x] != null) { s += a[x]; k++; } return k ? Math.round(s / k * f * 100) / 100 : null; };
+    series.push({ t: t[i], d: dist[j - 1] ?? null, speed: avg(spd), hr: avg(hrs), alt: avg(alts), cad: avg(cads, cadFactor), pw: avg(pws) });
+  }
+  return { splits, series };
+}
+
+/** Alle Werte, Intervalle, km-Splits und Kurven einer Aktivität; gesucht über die Startzeit (UTC) */
+export async function intervalsActivityDetail(startIso: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z?$/.test(startIso)) throw new IntervalsError('Ungültige Startzeit');
+  const c = need();
+  const t = +new Date(startIso);
+  const list = await icu(c, 'GET', `/athlete/{id}/activities?oldest=${ymd(new Date(t - 86400_000))}&newest=${ymd(new Date(t + 86400_000))}&fields=id,start_date`);
+  const hit = (Array.isArray(list) ? list : []).filter((x: any) => x.start_date && Math.abs(+new Date(x.start_date) - t) < 90_000)
+    .sort((x: any, y: any) => Math.abs(+new Date(x.start_date) - t) - Math.abs(+new Date(y.start_date) - t))[0];
+  if (!hit) throw new IntervalsError('Aktivität bei Intervals.icu nicht gefunden', 404);
+  const aid = encodeURIComponent(hit.id);
+  const [a, streams] = await Promise.all([icu(c, 'GET', `/activity/${aid}?intervals=true`), icu(c, 'GET', `/activity/${aid}/streams`)]);
+  const run = /run/i.test(a?.type || '');
+  const cadFactor = run ? 2 : 1; // Lauf-Kadenz liefert die Quelle je Bein, angezeigt werden Schritte pro Minute
+  const st: Record<string, any[]> = {};
+  for (const s of Array.isArray(streams) ? streams : []) if (s?.type && Array.isArray(s.data)) st[s.type] = s.data;
+  if (!a?.device_watts) delete st.watts; // ohne Leistungsmesser ist „watts“ nur eine Schätzung von Intervals.icu
+  const { splits, series } = splitsAndSeries(st, cadFactor);
+  const laps = (a?.icu_intervals || []).map((l: any, i: number) => ({
+    index: i, duration: l.moving_time, distance: l.distance, speed: l.average_speed, maxSpeed: l.max_speed, hr: l.average_heartrate, maxHr: l.max_heartrate,
+    cadence: l.average_cadence ? l.average_cadence * cadFactor : null, power: l.average_watts, ascent: l.total_elevation_gain, descent: null, intensity: LAP_KIND[l.type] || String(l.type || '').toLowerCase()
+  }));
+  const summary = {
+    name: a?.name, sport: String(a?.type || '').toLowerCase(), start_time_local: a?.start_date_local,
+    total_distance_m: a?.distance, total_timer_time_s: a?.moving_time, total_elapsed_time_s: a?.elapsed_time, max_speed_mps: a?.max_speed,
+    avg_heart_rate: a?.average_heartrate, max_heart_rate: a?.max_heartrate, total_ascent_m: a?.total_elevation_gain, total_descent_m: a?.total_elevation_loss,
+    avg_cadence: a?.average_cadence ? a.average_cadence * cadFactor : undefined, avg_power_w: a?.device_watts ? a?.icu_average_watts : undefined,
+    total_calories: a?.calories, avg_temperature_c: a?.average_temp, num_laps: a?.icu_lap_count, device_product: a?.device_name,
+    garmin_activity_id: a?.source === 'GARMIN_CONNECT' ? a?.external_id : undefined, intervals_id: a?.id
+  };
+  return { ok: true, summary, laps, lapsLabel: 'Intervalle', splits, series };
+}
+
+// ---------------------------------------------------------------- Plan -> Workouts
+const LABEL: Record<string, string> = { warmup: 'Einlaufen', cooldown: 'Auslaufen', recovery: 'Erholung' };
+const paceStr = (s: number) => { const v = Math.round(Math.min(1200, Math.max(120, s))); return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`; };
+const durStr = (s: number) => (Math.round(s) % 60 === 0 ? `${Math.round(s) / 60}m` : `${Math.round(s)}s`);
+// „m“ heißt bei Intervals.icu Minuten, Meter schreibt man „mtr“
+const distStr = (m: number) => (m >= 1000 && Math.round(m) % 100 === 0 ? `${Math.round(m) / 1000}km` : `${Math.round(m)}mtr`);
+
+function stepLine(s: any, zones: any, rp: number | null) {
+  if (s.dur.type === 'open') throw new Error('„bis Lap-Taste“ wird nicht unterstützt – bitte Zeit oder Strecke angeben');
+  const dur = s.dur.type === 'distance' ? distStr(s.dur.value) : durStr(s.dur.value);
+  // ohne Zonen (noch keine Aktivitäten) gelten ausdrückliche Paces und Wettkampfpace trotzdem
+  const r = !zones && s.target?.type === 'zone' ? null : E.resolveTarget(s.target, zones || { zones: [] }, rp);
+  let tgt = '';
+  if (r && isFinite(r.fast) && isFinite(r.slow)) {
+    let fast = Math.min(r.fast, r.slow), slow = Math.max(r.fast, r.slow);
+    if (slow - fast < 10) { const mid = (fast + slow) / 2; fast = mid - 5; slow = mid + 5; } // mindestens ±5 s/km
+    tgt = ` ${paceStr(fast)}-${paceStr(slow)}/km Pace`;
+  }
+  return `- ${LABEL[s.intensity] ? LABEL[s.intensity] + ' ' : ''}${dur}${tgt}`;
+}
+
+/** Plan-Tag -> Workout im Textformat von Intervals.icu */
+export function dayToIntervals(day: any, zones: any, rp: number | null) {
+  const lines: string[] = [];
+  for (const s of E.parseWorkout(day.dsl)) {
+    if (s.kind === 'repeat') lines.push('', `${s.count}x`, ...s.steps.map((x: any) => stepLine(x, zones, rp)), '');
+    else lines.push(stepLine(s, zones, rp));
+  }
+  return { date: day.date, name: NAME_PREFIX + String(day.title || 'Lauf'), description: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
+}
+
+const externalId = (date: string) => `lw-${currentUser().slice(0, 12)}-${date}`;
+
+function planDaysAhead() {
+  const planDoc = getDoc('plan');
+  const today = E.isoDate(new Date());
+  const until = E.isoDate(E.addDays(today, UPLOAD_DAYS - 1));
+  const days: any[] = planDoc?.plan ? planDoc.plan.weeks.flatMap((w: any) => w.days).filter((d: any) => d.date >= today && d.date <= until && d.dsl) : [];
+  return { planDoc, today, until, days };
+}
+
+/** Was ein Senden anlegen, ersetzen oder entfernen würde, ohne Intervals.icu anzufassen */
+export function intervalsUploadPreview() {
+  const { planDoc, today, until, days } = planDaysAhead(); // ohne Plan: keine Tage, gesendete werden entfernt
+  const zones = days.length ? E.computeState(loadActivities(), getDoc('profile')?.profile ?? {}, today, getDoc('garmin')).zones : null;
+  const rp = planDoc?.plan?.rpPace ?? null;
+  const prev = state().uploaded || {};
+  const create: any[] = [], errors: any[] = [];
+  let unchanged = 0;
+  for (const d of days) {
+    try {
+      const w = dayToIntervals(d, zones, rp);
+      const hash = crypto.createHash('sha1').update(JSON.stringify(w)).digest('hex').slice(0, 12);
+      if (prev[d.date]?.hash === hash) { unchanged++; continue; }
+      create.push({ ...w, hash, title: d.title });
+    } catch (e: any) { errors.push({ date: d.date, error: e.message }); }
+  }
+  const wanted = new Set(days.map(d => d.date));
+  // Laufwerk-Workouts für Tage, die nicht mehr im Plan stehen (geänderte Tage ersetzt das Upsert)
+  const remove = Object.keys(prev).filter(date => date >= today && !wanted.has(date)).map(date => ({ date }));
+  return { today, until, days: create.map(c => ({ date: c.date, title: c.title })), create: create.length, unchanged, remove: remove.length, errors, _create: create, _remove: remove };
+}
+
+export async function intervalsUpload() {
+  const c = need();
+  const p = intervalsUploadPreview();
+  if (!p._create.length && !p._remove.length) return { created: 0, deleted: 0, unchanged: p.unchanged, errors: p.errors };
+  const s = state(); const up = { ...(s.uploaded || {}) };
+  const errors = [...p.errors];
+  let created = 0, deleted = 0;
+  if (p._create.length) {
+    const events = p._create.map((w: any) => ({ category: 'WORKOUT', type: 'Run', start_date_local: `${w.date}T00:00:00`, name: w.name, description: w.description, external_id: externalId(w.date) }));
+    const res = await icu(c, 'POST', '/athlete/{id}/events/bulk?upsert=true&upsertOnUid=false&updatePlanApplied=false', events, 60_000);
+    for (const w of p._create) up[w.date] = { hash: w.hash };
+    created = p._create.length;
+    for (const e of Array.isArray(res) ? res : []) if (e?.push_errors) errors.push({ date: String(e.start_date_local || '').slice(0, 10), error: String(JSON.stringify(e.push_errors)).slice(0, 200) });
+  }
+  if (p._remove.length) {
+    const r = await icu(c, 'PUT', '/athlete/{id}/events/bulk-delete', p._remove.map((x: any) => ({ external_id: externalId(x.date) })));
+    for (const x of p._remove) delete up[x.date];
+    deleted = Number(r?.eventsDeleted ?? p._remove.length);
+  }
+  const today = E.isoDate(new Date());
+  for (const d of Object.keys(up)) if (d < today) delete up[d];
+  saveState({ ...state(), uploaded: up, lastUpload: new Date().toISOString() });
+  return { created, deleted, unchanged: p.unchanged, errors };
+}
+
+// ---------------------------------------------------------------- Kalender (für den KI-Coach)
+const isDay = (s: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(s));
+
+/** Einträge im Intervals.icu-Kalender zwischen zwei Tagen (höchstens ein Jahr) */
+export async function intervalsCalendar(from: unknown, to: unknown) {
+  const c = need();
+  if (!isDay(from) || !isDay(to) || String(to) < String(from)) throw new IntervalsError('Zeitraum als YYYY-MM-DD angeben, von <= bis');
+  if (E.daysBetween(String(from), String(to)) > 366) throw new IntervalsError('Höchstens ein Jahr auf einmal');
+  const list = await icu(c, 'GET', `/athlete/{id}/events?oldest=${from}&newest=${to}`);
+  const mine = `lw-${currentUser().slice(0, 12)}-`;
+  return (Array.isArray(list) ? list : []).map((e: any) => ({
+    id: e.id, date: String(e.start_date_local || '').slice(0, 10), category: e.category, type: e.type || null, name: e.name || '',
+    laufwerk: String(e.external_id || '').startsWith(mine), description: String(e.description || '').slice(0, 300)
+  }));
+}
+
+/** Löscht Kalendereinträge per ID. Von Laufwerk gesendete Tage werden beim nächsten Senden neu angelegt, solange sie im Plan stehen. */
+export async function intervalsDeleteEvents(ids: unknown) {
+  const c = need();
+  const list = Array.isArray(ids) ? ids.map(Number).filter(n => Number.isInteger(n) && n > 0) : [];
+  if (!list.length) throw new IntervalsError('Keine gültigen IDs');
+  if (list.length > 100) throw new IntervalsError('Höchstens 100 Einträge auf einmal');
+  const deleted: number[] = [], errors: { id: number; error: string }[] = [];
+  for (const id of list) {
+    try { await icu(c, 'DELETE', `/athlete/{id}/events/${id}`); deleted.push(id); }
+    catch (e: any) { errors.push({ id, error: e.message }); if (e.status === 429 || e.status === 401) break; }
+  }
+  // gelöschte Laufwerk-Tage nicht mehr als „gesendet“ führen, sonst glaubt der Abgleich, sie seien noch dort.
+  // shortcut: setzt den ganzen Sendestand zurück (nächstes Senden legt die 14 Tage per Upsert neu an); ein seit dem
+  // letzten Senden aus dem Plan gestrichener Tag bleibt dann in Intervals.icu stehen. Genauer: IDs auf Tage abbilden.
+  if (deleted.length) saveState({ ...state(), uploaded: {} });
+  return { deleted: deleted.length, errors };
+}

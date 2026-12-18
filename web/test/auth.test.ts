@@ -8,7 +8,11 @@ import * as A from '../lib/auth';
 import { GET as docGET, PUT as docPUT } from '../app/api/doc/route';
 import { GET as meGET } from '../app/api/me/route';
 import { GET as zipGET } from '../app/api/vault.zip/route';
-import { GET as garminStatus } from '../app/api/garmin/status/route';
+import { GET as quelleStatus } from '../app/api/quelle/status/route';
+import { POST as importPOST } from '../app/api/import/route';
+import { POST as kbPOST } from '../app/api/knowledge/route';
+import { loadActivities } from '../lib/activities';
+import { loadChunks } from '../lib/rag';
 
 import { NextRequest } from 'next/server';
 const req = (url: string, init: any = {}, cookie = '') => new NextRequest('http://x' + url, { ...init, headers: { ...(init.headers || {}), ...(cookie ? { cookie } : {}) } }) as any;
@@ -36,7 +40,7 @@ test('registration: new email = empty vault, first account takes over local data
   delete process.env.LAUFWERK_SIGNUP;
 });
 
-test('invites, login, sessions, brake, separation, operator-only Garmin', async () => {
+test('invites, login, sessions, brake, separation, own data source', async () => {
   const op = A.accounts()[0];
   const t1 = A.createInvite('neu@example.de');
   assert.throws(() => A.redeemInvite(t1, 'kurz'), /mindestens 10/);
@@ -62,11 +66,23 @@ test('invites, login, sessions, brake, separation, operator-only Garmin', async 
   assert.equal((await (await docGET(req(`/api/doc?path=data/users/${op.id}/profile`, {}, sOp))).json()).data.profile.maxHR, 190);
   assert.equal((await (await docGET(req(`/api/doc?path=data/users/${ben.id}/profile`, {}, sBen))).json()).data.profile.maxHR, 177);
 
-  // Garmin: each user has an own connection state
-  assert.equal((await (await (garminStatus as any)(req('/api/garmin/status', {}, sBen))).json()).error, 'Garmin ist nicht verbunden');
-  assert.equal((await (garminStatus as any)(req('/api/garmin/status'))).status, 401);
+  // data source: each user has an own connection state
+  assert.equal((await (await (quelleStatus as any)(req('/api/quelle/status', {}, sBen))).json()).error, 'Intervals.icu ist nicht verbunden');
+  assert.equal((await (quelleStatus as any)(req('/api/quelle/status'))).status, 401);
   const me = await (await meGET(req('/api/me', {}, sBen))).json();
-  assert.equal(me.uid, ben.id); assert.equal(me.connections.garmin, false); assert.equal(me.account.role, 'nutzer');
+  assert.equal(me.uid, ben.id); assert.equal(me.connections.quelle, false); assert.equal(me.account.role, 'nutzer');
+
+  // import and AI context (knowledge base): Ben's run lands only in Ben's vault and Ben's context
+  const csv = 'Activity Type,Date,Favorite,Title,Distance,Calories,Time,Avg HR,Max HR\nRunning,2026-09-20 07:00:12,false,"Bens Geheimlauf",12.05,800,01:02:10,148,165\n';
+  const fd = new FormData(); fd.append('files', new File([csv], 'ben.csv'));
+  assert.equal((await (await (importPOST as any)(req('/api/import', { method: 'POST', body: fd }, sBen))).json()).added, 1);
+  assert.equal((await (importPOST as any)(req('/api/import', { method: 'POST', body: new FormData() }))).status, 401);
+  assert.equal((await (kbPOST as any)(req('/api/knowledge', { method: 'POST' }, sBen))).status, 200);
+  assert.equal((await (kbPOST as any)(req('/api/knowledge', { method: 'POST' }, sOp))).status, 200);
+  assert.equal(S.runAs(ben.id, () => loadActivities()).length, 1);
+  assert.ok(!S.runAs(op.id, () => loadActivities()).some(a => a.name === 'Bens Geheimlauf'));
+  assert.ok(S.runAs(ben.id, () => loadChunks()).some(c => /Geheimlauf/.test(c.text)), "Ben's context has his run");
+  assert.ok(!S.runAs(op.id, () => loadChunks()).some(c => /Geheimlauf/.test(c.text)), "other user's context does not");
 
   // ZIP: own notes only, no internal files
   S.runAs(op.id, () => { fs.mkdirSync(S.vaultPath('.laufwerk'), { recursive: true }); fs.writeFileSync(S.vaultPath('.laufwerk', 'intern.json'), '{}'); });
@@ -74,6 +90,7 @@ test('invites, login, sessions, brake, separation, operator-only Garmin', async 
   assert.equal(zres.status, 200);
   const zbuf = Buffer.from(await zres.arrayBuffer()).toString('latin1');
   assert.ok(zbuf.includes('Profil.md') && zbuf.includes('Konto.md') && !zbuf.includes('intern.json'));
+  assert.ok(!zbuf.includes('Geheimlauf'), "no notes of other users");
   assert.equal((await (zipGET as any)(req('/api/vault.zip'))).status, 401);
 
   // logout ends the session

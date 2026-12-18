@@ -84,20 +84,21 @@ Laufwerk MUST beim Öffnen immer eine Anmeldung verlangen, auch beim lokalen Bet
 - **WHEN** sich der erste Nutzer registriert
 - **THEN** gehören ihm die bisherigen Daten
 
-### Requirement: Garmin pro Nutzer verbinden
-Jeder Nutzer MUST sein eigenes Garmin-Konto über einen Button „Mit Garmin verbinden“ verbinden können (Garmin-E-Mail, Passwort, bei Bedarf Zwei-Faktor-Code). Das Passwort MUST nicht gespeichert werden, nur das Login-Token im Ordner des Nutzers. Nutzer ohne Verbindung MUST Dateien (FIT, GPX, CSV) importieren können.
+### Requirement: Datenquelle pro Nutzer verbinden
+Jeder Nutzer MUST seine eigene Datenquelle verbinden können; wie das geschieht, regelt die Fähigkeit `datenquelle-intervals` (Intervals.icu mit persönlichem API-Schlüssel, ersetzt die frühere Garmin-Anmeldung mit Passwort). Nutzer ohne Verbindung MUST Dateien (FIT, GPX, CSV) importieren können.
 
-#### Scenario: Neuer Nutzer verbindet Garmin
+#### Scenario: Neuer Nutzer verbindet seine Datenquelle
 - **GIVEN** ein neu registrierter Nutzer mit leerem Laufwerk
-- **WHEN** er Garmin-E-Mail und Passwort eingibt und den Zwei-Faktor-Code bestätigt
-- **THEN** ist Garmin mit seinem Konto verbunden und seine Aktivitäten werden geladen
-
-#### Scenario: Falsche Zugangsdaten
-- **WHEN** Garmin die Anmeldung ablehnt
-- **THEN** zeigt Laufwerk den Fehler und speichert nichts
+- **WHEN** er seinen Intervals.icu-API-Schlüssel einträgt
+- **THEN** ist die Quelle mit seinem Konto verbunden und seine Aktivitäten werden geladen
 
 #### Scenario: Getrennte Verbindungen
-- **GIVEN** Anna hat Garmin verbunden und Ben nicht
-- **WHEN** Ben die Garmin-Synchronisierung auslöst
+- **GIVEN** Anna hat ihre Datenquelle verbunden und Ben nicht
+- **WHEN** Ben die Synchronisierung auslöst
 - **THEN** meldet Laufwerk „nicht verbunden“ und greift nie auf Annas Daten zu
+
+#### Scenario: Ohne Verbindung
+- **GIVEN** ein Nutzer ohne Datenquelle
+- **WHEN** er FIT-, GPX- oder CSV-Dateien importiert
+- **THEN** erscheinen die Aktivitäten in seinem Laufwerk
 

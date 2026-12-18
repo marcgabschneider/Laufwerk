@@ -2,20 +2,19 @@ import { NextResponse } from 'next/server';
 import { currentUser, vaultPath } from '@/lib/store';
 import { llmConfig, llmReady } from '@/lib/llm';
 import { loadChunks } from '@/lib/rag';
-import { garminLocalStatus } from '@/lib/garmin';
+import { intervalsLocalStatus } from '@/lib/intervals';
 import { withUser, accountOf } from '@/lib/auth';
 import { vaultErrors } from '@/lib/vault';
 import { migrationError } from '@/lib/migrate';
 
 async function handleGET(req: Request) {
   const acc = accountOf(req)!;
-  const c = llmConfig(), gm = garminLocalStatus();
+  const c = llmConfig(), q = intervalsLocalStatus();
   const chunks = loadChunks();
   return NextResponse.json({
     uid: currentUser(),
     dataDir: vaultPath(),
-    connections: { garmin: gm.connected, garminCanConnect: gm.installed && !gm.connected, garminLastSync: gm.lastSync, garminLastUpload: gm.lastUpload },
-    available: { garmin: gm.installed },
+    connections: { quelle: q.connected, quelleName: q.name, quelleAthlete: q.athlete, quelleLastSync: q.lastSync, quelleLastUpload: q.lastUpload },
     account: { email: acc.email, role: acc.role },
     problems: [...(migrationError ? [migrationError] : []), ...vaultErrors().map(e => `${e.file}: ${e.error}`)],
     ai: {

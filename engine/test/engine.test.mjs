@@ -74,6 +74,20 @@ test('a single fast outlier does not change the estimate, a confirmed trend does
   assert.ok(cs(base.concat(race)) > cs(base));
 });
 
+test('best-time suggestions: fastest run per standard distance, accepted and rejected ones are not shown again', () => {
+  const r = (start, km, sec) => ({ date: start.slice(0, 10), start, sport: 'run', distance: km * 1000, duration: sec });
+  const acts = [r('2026-11-08T08:00:00Z', 10.05, 2474), r('2026-12-06T08:00:00Z', 10.1, 2256), r('2026-12-01T08:00:00Z', 8.1, 2452), r('2026-09-27T07:00:00Z', 42.6, 10973)];
+  const c = E.pbCandidates(acts, [], []);
+  assert.deepEqual(c.map(x => [x.distance, x.time]), [[10000, 2256], [42195, 10973]]);
+  // accepted with an adjusted time: the same run is not suggested again
+  assert.equal(E.pbCandidates(acts, [{ distance: 10000, time: 2270, act: c[0].act }], []).filter(x => x.distance === 10000).length, 0);
+  // rejected: the next slower 10 km run is not suggested either, only a faster one would be
+  assert.equal(E.pbCandidates(acts, [], [{ distance: 10000, time: 2256, act: c[0].act }]).filter(x => x.distance === 10000).length, 0);
+  assert.equal(E.pbCandidates(acts.concat(r('2026-12-20T08:00:00Z', 10.0, 2200)), [], [{ distance: 10000, time: 2256, act: c[0].act }])[0].time, 2200);
+  // own best times replace the automatic estimate
+  assert.deepEqual(E.computeState(acts, { efforts: [{ distance: 10000, time: 2256, source: 'pb' }] }, '2026-12-07').efforts.map(e => e.time), [2256]);
+});
+
 test('the same run from two sources is stored once, two runs on one day stay two', () => {
   const garmin = { date: '2026-09-20', start: '2026-09-20T05:00:00.000Z', sport: 'run', distance: 10099, duration: 2939, source: 'garmin' };
   const strava = { date: '2026-09-20', start: '2026-09-20T05:00:00.000Z', sport: 'run', distance: 10101, duration: 2941, source: 'strava-csv' };

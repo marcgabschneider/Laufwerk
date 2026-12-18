@@ -1,7 +1,8 @@
 // Builds the single-page UI served at "/" from ../frontend and ../engine,
 // plus a small shim that connects the UI to this server's /api routes.
 import fs from 'fs';
-const root = new URL('../', import.meta.url).pathname;
+import { fileURLToPath } from 'url';
+const root = fileURLToPath(new URL('../', import.meta.url));
 const art = root + '../frontend/';
 const html = fs.readFileSync(art + 'app.html', 'utf8');
 const engine = fs.readFileSync(root + '../engine/runengine.js', 'utf8');

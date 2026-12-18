@@ -138,6 +138,8 @@ Neue Abhängigkeit `yaml` (eemeli/yaml) zum Lesen und Schreiben des Frontmatters
 
 ## Nachtrag: Anmeldung und Garmin pro Nutzer
 
+> Überholt (Dezember 2026): Die Garmin-Anmeldung über garmin-mcp ist durch Intervals.icu mit persönlichem API-Schlüssel ersetzt, siehe Änderung `intervals-icu-datenquelle`.
+
 - **Login immer, Registrierung offen:** Ohne Sitzung zeigt `/` nur die Anmeldeseite (Anmelden / Neu registrieren), alle `/api/*` antworten mit 401. Das erste Konto wird Betreiber und übernimmt `users/local/` (die Altdaten-Übernahme läuft davor). `LAUFWERK_SIGNUP=invite` schränkt die Registrierung wieder auf Einladungen ein.
 - **Garmin:** Garmin bietet für private Apps keine OAuth-Weiterleitung mit „Autorisieren“-Knopf (nur das freigegebene Partnerprogramm). Deshalb nimmt ein Formular Garmin-E-Mail, Passwort und ggf. Zwei-Faktor-Code entgegen und reicht sie einmal an `garmin_bridge.py login` weiter (der Bridge-Prozess bleibt für den Code offen, max. 5 Minuten). Nur das Token bleibt in `users/<id>/.laufwerk/garmin/.tokens`; Datenbank und Daten liegen daneben. Jeder Aufruf der Brücke setzt `GARMIN_DATA_DIR`, `GARMIN_DB_PATH`, `GARMIN_TOKEN_DIR` und leere Zugangsdaten, damit nie die Verbindung des Betreibers geerbt wird. Der Betreiber behält sein bisheriges garmin-mcp-Setup.
 - **Risiko:** Die Anmeldung ist inoffiziell; Garmin kann sie sperren oder ändern (Cloudflare-Wartezeiten, Zwei-Faktor). Bei offener Registrierung nutzt jeder Registrierte die KI des Servers.

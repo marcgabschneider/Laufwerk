@@ -138,7 +138,8 @@ function runClaude(args: string[], stdin: string, timeoutMs = 240_000): Promise<
   return new Promise((resolve, reject) => {
     // eigener leerer Arbeitsordner: keine Projektdateien, keine CLAUDE.md
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'laufwerk-coach-'));
-    const p = spawn(CLAUDE_BIN, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    // eine .js-Datei (z. B. cli.js der Claude-CLI unter Windows) läuft mit Node
+    const p = /\.m?js$/.test(CLAUDE_BIN) ? spawn(process.execPath, [CLAUDE_BIN, ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'] }) : spawn(CLAUDE_BIN, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
     const timer = setTimeout(() => { p.kill('SIGTERM'); reject(new LlmError('Claude hat nicht rechtzeitig geantwortet', 504)); }, timeoutMs);
     p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });

@@ -76,11 +76,7 @@ if [ ! -f .env.local ]; then
   echo "Gespeichert in web/.env.local"
 fi
 
-# ---------------------------------------------------------------- 3. Garmin-Anbindung prüfen
-GMCP="$(grep -E '^GARMIN_MCP_DIR=' .env.local | cut -d= -f2-)"; GMCP="${GMCP:-$HOME/garmin-mcp}"; GMCP="${GMCP/#\~/$HOME}"
-[ -f "$GMCP/pyproject.toml" ] || echo "Hinweis: garmin-mcp nicht gefunden unter $GMCP – Garmin-Sync ist aus (siehe README)."
-
-# ---------------------------------------------------------------- 4. Installieren & bauen
+# ---------------------------------------------------------------- 3. Installieren & bauen
 if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then
   say "Pakete werden installiert …"
   npm install --no-audit --no-fund || fail "npm install fehlgeschlagen."
@@ -91,7 +87,7 @@ if [ ! -f .next/BUILD_ID ] || [ -n "$(find app lib prompts scripts ../frontend .
   npm run build || fail "Build fehlgeschlagen."
 fi
 
-# ---------------------------------------------------------------- 5. Starten
+# ---------------------------------------------------------------- 4. Starten
 open_url() { command -v open >/dev/null && open "$URL" || { command -v xdg-open >/dev/null && xdg-open "$URL" >/dev/null 2>&1 || true; }; }
 if curl -fs "$URL/api/me" >/dev/null 2>&1; then say "Laufwerk läuft bereits: $URL"; open_url; exit 0; fi
 say "Laufwerk startet auf $URL  (beenden: Ctrl+C)"

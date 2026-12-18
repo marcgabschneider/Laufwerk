@@ -3,7 +3,7 @@
  *
  *   data/
  *     users/<id>/            Vault eines Nutzers (lokal: users/local/), siehe Kopf von vault.ts
- *     users/<id>/.laufwerk/  interne Dateien: Garmin-Sync-Status, Importe, KI-Logs, Embeddings
+ *     users/<id>/.laufwerk/  interne Dateien: Intervals.icu-Schlüssel und Sync-Status, Importe, KI-Logs, Embeddings
  *     shared/                für alle Nutzer gleich: Vorlagen-Cache, Prompt-Anpassungen
  *
  * Jeder Zugriff läuft im Kontext eines Nutzers (runAs / withUser in auth.ts); ohne Kontext wird geworfen,

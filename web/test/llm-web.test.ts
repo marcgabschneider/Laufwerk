@@ -6,8 +6,8 @@ import path from 'path';
 
 // fake `claude`: answers with its own arguments, so the test sees which tools were enabled
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lw-cli-'));
-process.env.CLAUDE_BIN = path.join(dir, 'claude');
-fs.writeFileSync(process.env.CLAUDE_BIN, '#!/bin/sh\nnode -e \'console.log(JSON.stringify({result: JSON.stringify(process.argv.slice(1))}))\' -- "$@"\n', { mode: 0o755 });
+process.env.CLAUDE_BIN = path.join(dir, 'claude.js'); // .js runs with node, also on Windows
+fs.writeFileSync(process.env.CLAUDE_BIN, 'process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({ result: JSON.stringify(process.argv.slice(2)) })));\n');
 process.env.LAUFWERK_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lw-'));
 
 const req = (web: boolean) => ({ system: 's', messages: [{ role: 'user' as const, content: 'Plan suchen' }], maxTokens: 100, json: true, web });
