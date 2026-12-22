@@ -1,12 +1,12 @@
 /*
- * Dateispeicher je Nutzer. Datenordner (Standard: web/data, änderbar mit LAUFWERK_DATA_DIR):
+ * Dateispeicher. Datenordner (Standard: web/data, änderbar mit LAUFWERK_DATA_DIR):
  *
  *   data/
- *     users/<id>/            Vault eines Nutzers (lokal: users/local/), siehe Kopf von vault.ts
+ *     users/<id>/            Vault des Nutzers (users/local/, mit Daten aus der Zeit der Konten users/<id>/, siehe user.ts und vault.ts)
  *     users/<id>/.laufwerk/  interne Dateien: Intervals.icu-Schlüssel und Sync-Status, Importe, KI-Logs, Embeddings
- *     shared/                für alle Nutzer gleich: Vorlagen-Cache, Prompt-Anpassungen
+ *     shared/                Vorlagen-Cache, Prompt-Anpassungen
  *
- * Jeder Zugriff läuft im Kontext eines Nutzers (runAs / withUser in auth.ts); ohne Kontext wird geworfen,
+ * Jeder Zugriff läuft im Kontext eines Nutzers (runAs / withUser in user.ts); ohne Kontext wird geworfen,
  * damit nie ein falscher Vault benutzt wird.
  */
 import fs from 'fs';

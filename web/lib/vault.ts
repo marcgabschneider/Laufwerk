@@ -1,7 +1,7 @@
 /*
  * Vault eines Nutzers: Markdown-Notizen mit Frontmatter sind die Datenbank (Obsidian-kompatibel).
  *
- *   Konto.md, Profil.md, Leistung.md, Belastung.md, Historie.md, Plan.md, Vorlage.md
+ *   Profil.md, Leistung.md, Belastung.md, Historie.md, Plan.md, Vorlage.md
  *   Plan/W01 2026-12-01.md        Planwochen
  *   Check-ins/2026-12-06.md       ein Check-in je Tag
  *   Coach/2026-12-06 Titel.md     ein Gespräch je Notiz (Callouts)

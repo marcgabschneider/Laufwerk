@@ -27,15 +27,14 @@ async function open() {
 const post = (u, b) => `const r=await fetch('${u}',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(${JSON.stringify(b)})});return await r.json()`;
 try {
   let a = await open();
-  await a.ev(post('/api/auth/register', { email: 'test@example.org', password: 'testtesttest' })); await a.cdp('Page.reload');
-  ok(await a.until(`document.querySelector('#coach #c-input') && /Trainingshistorie verbinden/.test(document.body.innerText)`), 'window shows Laufwerk after registering');
+  ok(await a.until(`document.querySelector('#coach #c-input') && /Trainingshistorie verbinden/.test(document.body.innerText)`), 'window shows Laufwerk without login');
   ok((await a.ev(`return (await (await fetch('/api/me')).json()).ai.active`)) === true, 'AI is ready');
   const r = await a.ev(post('/api/ai', { mode: 'coach', messages: [{ role: 'user', content: 'Hallo' }] })); ok(r.content?.[0]?.text === 'Antwort der KI', 'coach answers ' + JSON.stringify(r).slice(0, 200));
   if (process.env.SCREENSHOT) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from((await a.cdp('Page.captureScreenshot')).result.data, 'base64'));
   await a.close(); await sleep(500);
   ok(await fetch(a.url).then(() => false, () => true), 'closing the window ends the server');
-  ok(fs.existsSync(path.join(home, 'daten/users')), 'data is stored in the app folder');
-  a = await open(); ok(await a.until(`document.querySelector('#coach #c-input')`), 'still signed in after a restart'); await a.close();
+  ok(fs.existsSync(path.join(home, 'daten/users/local')), 'data is stored in the app folder');
+  a = await open(); ok(await a.until(`document.querySelector('#coach #c-input')`), 'opens again after a restart'); await a.close();
 } catch (e) { console.log(e); bad++; }
 await sleep(500); try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* files still open on Windows */ }
 console.log('failed:', bad); process.exit(bad ? 1 : 0);

@@ -1,5 +1,7 @@
 # Proposal
 
+> Überholt (22.12.2026): Laufwerk ist eine App für eine Person ohne Anmeldung. Konten, Einladungen, Sitzungen und gehosteter Betrieb sind entfernt, siehe `specs/nutzer-konten/spec.md`.
+
 ## Why
 
 Laufwerk läuft heute nur für eine Person auf dem eigenen Rechner: Alle Daten liegen als JSON in einem Ordner, der Server nimmt nur Anfragen von `localhost` an, und es gibt keinen Login. Damit mehrere Nutzer ein zentral gehostetes Laufwerk nutzen können, braucht jeder Nutzer einen eigenen, getrennten Datenbestand. Dieser Bestand soll ein Obsidian-Vault aus verlinkten Markdown-Notizen sein: nachvollziehbar, von Hand bearbeitbar und für die KI direkt lesbar.

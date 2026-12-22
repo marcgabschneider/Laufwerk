@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDoc, setDoc, deleteDoc, DOC_NAMES, currentUser } from '@/lib/store';
 import { rebuildKnowledge } from '@/lib/knowledge';
-import { withUser } from '@/lib/auth';
+import { withUser } from '@/lib/user';
 
-// The UI addresses documents as "data/users/<uid>/<name>"; only the signed-in user's own uid is accepted.
+// The UI addresses documents as "data/users/<uid>/<name>"; only the own uid is accepted.
 function resolve(req: NextRequest) {
   const m = /^data\/users\/([^/]+)\/([^/]+)$/.exec(req.nextUrl.searchParams.get('path') || '');
   return m && m[1] === currentUser() && DOC_NAMES.test(m[2]) ? m[2] : null;

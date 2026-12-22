@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { intervalsDownload } from '@/lib/intervals';
-import { withUser } from '@/lib/auth';
+import { withUser } from '@/lib/user';
 
 export const dynamic = 'force-dynamic';
 

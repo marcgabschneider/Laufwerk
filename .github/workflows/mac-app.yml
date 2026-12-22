@@ -47,7 +47,7 @@ jobs:
             desktop/dist/*.dmg
             ${{ runner.temp }}/laufwerk.png
           if-no-files-found: error
-          retention-days: 7 # privates Repo: nur 500 MB Speicher frei
+          retention-days: 7
       # nach dem Hochladen: ein Fehler hier hält das DMG nicht auf
       - name: Claude Code und Codex wirklich installieren
         working-directory: desktop

@@ -7,7 +7,7 @@ import { readNote } from '@/lib/vault';
 import { rebuildKnowledge } from '@/lib/knowledge';
 import fs from 'fs';
 import E from '@/lib/engine';
-import { withUser } from '@/lib/auth';
+import { withUser } from '@/lib/user';
 import { keepAlive } from '@/lib/keepalive';
 
 /** Last plain-text user message = retrieval query */

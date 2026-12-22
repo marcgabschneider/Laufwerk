@@ -138,6 +138,8 @@ Der Vault ist nur für den Betreiber sichtbar. Der frühere Export `GET /api/vau
 
 ## Nachtrag: Anmeldung und Garmin pro Nutzer
 
+> Überholt (22.12.2026): Laufwerk ist eine App für eine Person ohne Anmeldung. Konten, Einladungen, Sitzungen und gehosteter Betrieb sind entfernt, siehe `specs/nutzer-konten/spec.md`.
+
 > Überholt (Dezember 2026): Die Garmin-Anmeldung über garmin-mcp ist durch Intervals.icu mit persönlichem API-Schlüssel ersetzt, siehe Änderung `intervals-icu-datenquelle`.
 
 - **Login immer, Registrierung offen:** Ohne Sitzung zeigt `/` nur die Anmeldeseite (Anmelden / Neu registrieren), alle `/api/*` antworten mit 401. Das erste Konto wird Betreiber und übernimmt `users/local/` (die Altdaten-Übernahme läuft davor). `LAUFWERK_SIGNUP=invite` schränkt die Registrierung wieder auf Einladungen ein.

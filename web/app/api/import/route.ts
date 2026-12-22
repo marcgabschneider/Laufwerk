@@ -4,7 +4,7 @@ import { mergeAndStore } from '@/lib/activities';
 import E from '@/lib/engine';
 import fs from 'fs';
 import path from 'path';
-import { withUser } from '@/lib/auth';
+import { withUser } from '@/lib/user';
 
 /** Upload CSV/FIT/GPX: original goes to data/imports/, parsed activities to data/activities/ */
 async function handlePOST(req: NextRequest) {

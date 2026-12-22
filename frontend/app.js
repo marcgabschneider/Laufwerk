@@ -1124,7 +1124,7 @@ function connectionsHtml() {
       c.quelleLastSync ? ' ' + when(c.quelleLastSync) : '')
     + (c.quelle ? `<p class="small muted" style="margin-top:8px">Synchronisieren holt neue Aktivitäten und legt die geplanten Einheiten der nächsten 14 Tage als Workouts („LW · …“) in deinen Intervals.icu-Kalender; von dort gehen sie an deine Uhr. Geänderte Einheiten werden ersetzt, nichts doppelt; eigene Workouts bleiben unberührt. ${c.quelleLastUpload ? 'Zuletzt gesendet: ' + esc(new Date(c.quelleLastUpload).toLocaleString('de-DE')) : ''}</p>` : `<div style="margin-top:8px">${gmConnectHtml()}</div>`) : '';
   return `<section class="card"><h3 style="margin-bottom:6px">Verbindungen</h3><div>
-    <div><div class="eyebrow" style="margin-top:6px">Trainingsdaten</div>${gm}${sv && sv.account ? `<p class="small" style="margin-top:8px">${esc(sv.account.email)}</p>` : ''}</div>
+    <div><div class="eyebrow" style="margin-top:6px">Trainingsdaten</div>${gm}</div>
   </div></section>`;
 }
 async function reloadFromServer() { await loadStored(); derive(); render(); }

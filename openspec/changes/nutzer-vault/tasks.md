@@ -42,3 +42,4 @@
 - [x] 6.1 Vault in Oberfläche, Coach und `/api/me` nicht erwähnen, `GET /api/vault.zip` und `/api/knowledge` entfernen
 - [x] 6.2 README und AI_GUIDE: Vault-Struktur, Bearbeiten in Obsidian (Frontmatter, `## Notizen`, erzeugte Notizen), gehosteter Betrieb (`LAUFWERK_HOSTS`, HTTPS-Proxy, Einladungsskript), Einschränkungen (Garmin nur Betreiber, KI des Servers für alle); `.gitignore` und `store.ts`-Kopfkommentar aktualisiert
 - [x] 6.3 Gesamtprüfung: `npm test` und Build grün; lokal ohne Konten wie bisher nutzbar; gehostet mit zwei Konten auf einer Testinstanz Login, Plan erstellen, Coach, Import und ZIP-Export (vom Nutzer abgenommen; `npm test` und Build grün; „lokal ohne Konten“ entfällt seit 5.5, Anmeldung ist immer nötig)
+- [x] 6.4 Anmeldung, Konten, Einladungen und gehosteten Betrieb entfernen; der Vault des ersten Kontos bleibt der des Nutzers; Tests in `user.test.ts`

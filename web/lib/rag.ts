@@ -14,7 +14,7 @@ import { embed } from './llm';
 
 export type Chunk = { id: string; file: string; heading: string; text: string; typ: string; date: string | null };
 
-// Konto.md (e-mail), Coach/ (own conversations) and raw activity notes (summarised in Training/Wochen) stay out
+// Konto.md (e-mail, from older versions with accounts), Coach/ (own conversations) and raw activity notes (summarised in Training/Wochen) stay out
 const SKIP = /^(Konto\.md|Coach\/|Training\/\d{4}\/)/;
 
 export function loadChunks(): Chunk[] {

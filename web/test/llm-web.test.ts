@@ -99,12 +99,9 @@ test('openai: Responses API with web_search; Gemini: native google_search', asyn
 
 test('plan mode: no web search, one call with the built-in knowledge; the coach may search', async () => {
   const { POST } = await import('../app/api/ai/route');
-  const A = await import('../lib/auth');
-  A.register('llm@example.de', 'langes-passwort-1');
-  const cookie = `lw_session=${A.login('llm@example.de', 'langes-passwort-1').token}`;
   env({ LLM_API_STYLE: 'anthropic', LLM_API_KEY: 'k', LLM_MODEL: 'claude-opus-5-5' });
   const calls = stubFetch(() => ({ content: [{ type: 'text', text: '{"weeks":[]}' }], stop_reason: 'end_turn' }));
-  const ask = (mode: string) => POST(new Request('http://x', { method: 'POST', headers: { cookie }, body: JSON.stringify({ mode, web: true, json: true, messages: [{ role: 'user', content: 'PLANAUFTRAG' }] }) }) as any);
+  const ask = (mode: string) => POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ mode, web: true, json: true, messages: [{ role: 'user', content: 'PLANAUFTRAG' }] }) }) as any);
   assert.equal((await (await ask('plan')).json()).content[0].text, '{"weeks":[]}');
   assert.equal(calls.length, 1); assert.equal(calls[0].body.tools, undefined);
   assert.match(JSON.stringify(calls[0].body.system), /Spitzenumfang nach Zielzeit/);

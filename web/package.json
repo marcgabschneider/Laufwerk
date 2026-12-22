@@ -5,7 +5,6 @@
   "description": "Laufwerk – lokales Lauf-Dashboard mit KI-Coach",
   "scripts": {
     "ui": "node scripts/build-ui.mjs",
-    "nutzer": "tsx scripts/nutzer.ts",
     "dev": "npm run ui && next dev -H 127.0.0.1 -p 3000",
     "build": "npm run ui && next build",
     "start": "next start -H 127.0.0.1 -p 3000",

@@ -15,7 +15,6 @@ Jeder Nutzer MUST einen eigenen Ordner haben, der sich direkt als Obsidian-Vault
 
 ### Requirement: Vollständiges Athletenbild
 Der Vault MUST alles zeigen, was die App über den Nutzer weiß, ohne die App zu öffnen:
-- Konto
 - Profil
 - aktuelle Leistung
 - kurzfristige Belastung
@@ -24,10 +23,6 @@ Der Vault MUST alles zeigen, was die App über den Nutzer weiß, ohne die App zu
 - jede Trainingswoche mit ihren Kennzahlen
 
 Werte MUST dieselben sein, die die App anzeigt.
-
-#### Scenario: Konto
-- **WHEN** der Betreiber die Notiz „Konto“ eines Nutzers öffnet
-- **THEN** stehen dort E-Mail, Rolle, angelegt am und letzte Anmeldung, aber kein Passwort und kein Passwort-Hash
 
 #### Scenario: Leistung
 - **WHEN** der Nutzer die Notiz „Leistung“ öffnet
@@ -83,7 +78,6 @@ Notizen MUST über Wikilinks verbunden sein, so dass Obsidian die Zusammenhänge
 - Plan → Vorlage
 - Check-in → Trainingswoche
 - Wettkampf → Aktivität
-- Konto → Profil
 - Profil → Leistung, Belastung, Historie und Plan
 
 #### Scenario: Von der Aktivität zum Plan
@@ -116,7 +110,7 @@ Jede Daten-Notiz MUST unter dem Frontmatter eine lesbare Darstellung ihres Inhal
 - **THEN** stammt der Kontext der KI aus den Notizen seines Vaults, mit der Notiz als Quelle
 
 ### Requirement: Abgeleitete Notizen
-Notizen, die die App aus anderen Daten berechnet (Konto, Belastung, Historie, Wettkämpfe, Wochenübersichten), MUST als „erzeugt“ gekennzeichnet sein und bei jeder Datenänderung neu erzeugt werden. Änderungen von Hand an diesen Notizen MUST die App nicht übernehmen.
+Notizen, die die App aus anderen Daten berechnet (Belastung, Historie, Wettkämpfe, Wochenübersichten), MUST als „erzeugt“ gekennzeichnet sein und bei jeder Datenänderung neu erzeugt werden. Änderungen von Hand an diesen Notizen MUST die App nicht übernehmen.
 
 #### Scenario: Erzeugte Notiz bearbeitet
 - **GIVEN** jemand ändert in der Belastungs-Notiz einen Wert

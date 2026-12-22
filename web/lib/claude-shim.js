@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   var mePromise = fetch('/api/me', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (me) {
-    window.LAUFWERK_SERVER = { connections: me.connections || {}, available: me.available || {}, ai: me.ai || {}, account: me.account || null };
+    window.LAUFWERK_SERVER = { connections: me.connections || {}, available: me.available || {}, ai: me.ai || {} };
     return me;
   });
 
