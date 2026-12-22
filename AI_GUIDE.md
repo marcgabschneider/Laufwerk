@@ -37,6 +37,8 @@ Garmin Connect, Coros, Polar, Suunto … (verbindet der Nutzer bei Intervals.icu
 
 Die Oberfläche (`frontend/app.html` + `frontend/app.js`) wird beim Build zusammen mit `engine/runengine.js` und `web/lib/claude-shim.js` zu `web/lib/ui/index.html` gebündelt (`web/scripts/build-ui.mjs`). `claude-shim.js` stellt der Oberfläche `window.claude.use('db' | 'user' | 'sample' | 'downloads')` bereit und leitet diese Aufrufe an die Server-Routen weiter.
 
+**Mac-App (`desktop/`):** Electron-Hülle. `main.js` startet den eigenständigen Next-Server (`LAUFWERK_DESKTOP=1`, `output: standalone`, gebaut mit `server-bauen.mjs`) auf einem freien Port und zeigt ihn in einem Fenster. Daten: `~/Library/Application Support/Laufwerk/daten`, KI-Einstellungen: `einstellungen.env` daneben, Protokoll: `laufwerk.log`. Das DMG baut GitHub Actions (`.github/workflows/mac-app.yml`). Probe: `npm test` in `desktop/`.
+
 ## 3. Installation (Schritt für Schritt mit dem Nutzer)
 
 Reihenfolge einhalten; nach jedem Schritt das Ergebnis prüfen.

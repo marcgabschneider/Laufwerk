@@ -1,0 +1,33 @@
+{
+  "name": "laufwerk-desktop",
+  "productName": "Laufwerk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Laufwerk als Mac-App: eigenes Fenster, Server läuft im Hintergrund",
+  "author": "Laufwerk",
+  "main": "main.js",
+  "scripts": {
+    "server": "node server-bauen.mjs",
+    "start": "npm run server && electron .",
+    "dmg": "npm run server && electron-builder --mac dmg --arm64 --x64 --publish never",
+    "test": "node test/start.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "de.laufwerk.app",
+    "files": ["main.js"],
+    "afterPack": "./server-kopieren.js",
+    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "directories": { "output": "dist" },
+    "mac": {
+      "category": "public.app-category.healthcare-fitness",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "darkModeSupport": true
+    }
+  }
+}

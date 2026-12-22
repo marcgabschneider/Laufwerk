@@ -83,6 +83,19 @@ Beim ersten Start: Node.js einrichten (falls nötig), KI auswählen, Pakete inst
 3. **Plan** – Ziel, Datum, optional Zielzeit oder Modus (Locker/Base/All-in), Lauftage, Zeit pro Wochentag und Wünsche angeben → **Plan erstellen**.
 4. **Synchronisieren** – die nächsten 14 Tage landen als Workouts (`LW · …`) im Intervals.icu-Kalender und auf deiner Uhr.
 
+## Mac-App (DMG)
+
+Laufwerk gibt es auch als Mac-App mit eigenem Fenster, ohne Terminal und Browser (macOS 13 oder neuer).
+
+1. **DMG holen:** GitHub → *Actions* → *Mac-App* → letzter Lauf → *Artifacts* → `Laufwerk-Mac`. `arm64` ist für Apple-Prozessoren (M1 und neuer), `x64` für Intel.
+2. DMG öffnen, Laufwerk in den Ordner *Programme* ziehen und starten.
+3. Beim ersten Start blockiert macOS die App, weil sie nicht bei Apple beglaubigt ist: *Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen*.
+4. KI wählen. Für ein Abo muss Claude Code oder Codex installiert und angemeldet sein (siehe oben).
+
+Die Daten liegen in `~/Library/Application Support/Laufwerk/daten`, getrennt von einer Installation mit `start.sh`. KI und Einstellungen änderst du im Menü *KI*.
+
+Selbst bauen (nur auf einem Mac): `npm install` in `web/` und `desktop/`, dann `npm run dmg` in `desktop/`.
+
 ## Konfiguration
 
 `web/.env.local` (wird beim ersten Start aus `web/.env.example` erzeugt):
@@ -136,6 +149,7 @@ web/                      Next.js-Server
   app/api/                Schnittstellen (Daten, KI, Datenquelle, Import)
   lib/                    Speicher, KI-Anbindung, Wissensbasis, Intervals.icu-Anbindung
   prompts/                System-Prompts für Coach und Planer
+desktop/                  Mac-App (Electron) um den Server
 ```
 
 ## Entwicklung

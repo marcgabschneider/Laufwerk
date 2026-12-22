@@ -23,3 +23,8 @@ web/data/
 .idea/
 *.zip
 !web/app/api/vault.zip/
+
+# Mac-App
+web/.next-desktop/
+desktop/server/
+desktop/dist/
