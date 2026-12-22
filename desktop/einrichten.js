@@ -17,7 +17,9 @@ function searchPath(fresh) {
     try { fromShell = (execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'printf "<<%s>>" "$PATH"'], { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/<<(.*)>>/) || [])[1] || ''; } catch { /* fixed folders below */ }
   }
   const usual = WIN ? [path.join(process.env.LOCALAPPDATA || '', 'Programs/OpenAI/Codex/bin')] : ['/opt/homebrew/bin', '/usr/local/bin'];
-  return PATHS = [...fromShell.split(path.delimiter), ...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.local/bin'), ...usual].filter((d, i, a) => d && a.indexOf(d) === i).join(path.delimiter);
+  // Windows' own tar first: the Codex installer needs it, the one from Git fails on C:\ paths
+  const first = WIN ? [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32')] : [];
+  return PATHS = [...first, ...fromShell.split(path.delimiter), ...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.local/bin'), ...usual].filter((d, i, a) => d && a.indexOf(d) === i).join(path.delimiter);
 }
 /** Path of the tool: the one from the settings, otherwise the first on the search path */
 function toolPath(style, own) {
