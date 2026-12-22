@@ -64,10 +64,3 @@ jobs:
           # beide Jobs versuchen das Anlegen, der zweite findet das Release schon vor
           gh release create "$TAG" --title "Laufwerk $TAG" --notes-file desktop/release.md || gh release view "$TAG" > /dev/null
           gh release upload "$TAG" ${{ matrix.files }} --clobber
-      # zuletzt: ein Fehler hier hält die Veröffentlichung nicht auf
-      - name: Claude Code und Codex wirklich installieren
-        working-directory: desktop
-        run: |
-          node -e "
-          const e = require('./einrichten');
-          (async () => { for (const s of Object.keys(e.TOOLS)) { await e.install(s); console.log(s, e.toolPath(s), 'angemeldet:', await e.ready(s)); } })().catch(x => { console.error(x); process.exit(1); });"

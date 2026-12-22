@@ -1,0 +1,27 @@
+# Installiert Claude Code und Codex so, wie es die App beim ersten Start tut
+name: KI-Einrichtung
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['desktop/einrichten.js', '.github/workflows/ki-einrichtung.yml']
+permissions:
+  contents: read
+jobs:
+  installieren:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        ki: [claude-cli, codex-cli]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        working-directory: desktop
+        run: |
+          node -e "
+          const e = require('./einrichten'), s = '${{ matrix.ki }}';
+          e.install(s).then(async () => console.log('::notice::' + e.toolPath(s) + ' angemeldet: ' + await e.ready(s)))
+            .catch(x => { console.log('::error::' + x.message.replace(/\r/g, '').replace(/%/g, '%25').replace(/\n/g, '%0A')); process.exitCode = 1; });"
