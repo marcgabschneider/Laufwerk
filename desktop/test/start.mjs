@@ -37,11 +37,12 @@ const icu = http.createServer(async (req, res) => {
 }).listen(0, '127.0.0.1');
 await new Promise(r => icu.on('listening', r));
 fs.writeFileSync(path.join(home, 'einstellungen.env'), `CLAUDE_BIN=${cli}\nINTERVALS_BASE_URL=http://127.0.0.1:${icu.address().port}\n`);
-let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
+let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : process.env.GITHUB_ACTIONS ? '::error::' : 'FAIL ') + m); if (!c) bad++; };
 
+let running; // closed after a failure too, otherwise it disturbs the next run
 async function open() {
   const args = [...(bin ? [] : [path.join(here, '..')]), `--remote-debugging-port=${PORT}`, `--user-data-dir=${home}`];
-  const p = spawn(bin || createRequire(import.meta.url)('electron'), args, { stdio: 'inherit' }), gone = new Promise(r => p.on('exit', r));
+  const p = spawn(bin || createRequire(import.meta.url)('electron'), args, { stdio: 'inherit' }), gone = new Promise(r => p.on('exit', r)); running = p;
   let page; for (let i = 0; i < 120 && !page; i++) { await sleep(500); try { page = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(x => x.type === 'page' && x.url.startsWith('http://127.0.0.1')); } catch { /* not yet */ } }
   if (!page) { p.kill(); throw new Error('Fenster öffnet sich nicht\n' + fs.readFileSync(path.join(home, 'laufwerk.log'), 'utf8')); }
   const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise(r => { ws.onopen = r; });
@@ -98,7 +99,7 @@ try {
   { const [x, y] = await a.ev(`const r = document.querySelector('#coach-fab').getBoundingClientRect(); return [r.left + 32, r.top + 32]`); await a.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(320); await shot(a, '8-sprung'); }
   await a.cdp('Page.reload'); await a.until(`document.querySelector('#start').hidden`); ok(await chat() === '101', 'stays minimized after a restart');
   await press('#coach-fab'); ok(await chat() === '110', 'a click brings it back'); await press('[data-act=coach-big]'); ok(await chat() === '010', 'large'); await shot(a, '9-gross');
-  await press('[data-tab=plan]'); ok(await chat() === '110', 'another page moves it to the side');
+  await press('[data-tab=plan]'); ok(await chat() === (await a.ev('return innerWidth < 1100') ? '101' : '110'), 'another page moves it aside, minimized in a narrow window');
   // the AI can be changed later in the settings
   await a.ev(`document.querySelector('[data-tab=daten]').click()`); ok(await a.until(`document.querySelectorAll('#main .ki').length === 3 && document.querySelector('#main .ki[data-style=claude-cli]').ariaPressed === 'true'`), 'settings show the AI');
   await a.ev(`document.querySelector('#main .ki').scrollIntoView({ block: 'center' })`); await shot(a, '7-einstellungen');
@@ -108,6 +109,6 @@ try {
   ok(await fetch(a.url).then(() => false, () => true), 'closing the window ends the server');
   ok(fs.existsSync(path.join(home, 'daten/users/local')), 'data is stored in the app folder');
   a = await open(); ok(await a.until(`document.querySelector('#start').hidden && document.querySelector('#coach #c-input')`), 'restart goes straight to Laufwerk'); await a.close();
-} catch (e) { console.log(e); bad++; }
+} catch (e) { console.log(e); bad++; running?.kill(); }
 await sleep(500); try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* files still open on Windows */ }
 console.log('failed:', bad); process.exit(bad ? 1 : 0);
