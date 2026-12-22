@@ -32,4 +32,5 @@ jobs:
           catch (x: any) { console.log('::error::' + x.message.replace(/\r/g, '').replace(/%/g, '%25').replace(/\n/g, '%0A')); process.exitCode = 1; }
           E
           npm run ui # erzeugt lib/runengine.js
+          npx tsx --test test/ki.test.ts
           npx tsx ki-probe.mts ${{ matrix.ki }}

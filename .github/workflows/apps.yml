@@ -38,8 +38,6 @@ jobs:
         working-directory: web
       - run: npm ci --no-audit --no-fund
         working-directory: desktop
-      - run: npm test
-        working-directory: web
       - name: App bauen
         run: npm run ${{ matrix.build }}
         working-directory: desktop
