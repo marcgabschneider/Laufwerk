@@ -1,16 +1,16 @@
+**[Website](https://marcgabschneider.github.io/Laufwerk/)** · **[Download](https://github.com/marcgabschneider/Laufwerk/releases/latest)**
+
 # Laufwerk
 
-Lauf-Dashboard mit KI-Coach für den eigenen Rechner: zeigt deine Läufe, erstellt mit dir einen Trainingsplan und schickt ihn auf die Uhr.
+A running dashboard with an AI coach for your own computer: it shows your runs, builds a training plan with you and sends the workouts to your watch. The app itself is in German.
 
-Es basiert auf Next.js und Electron. Die Trainingsdaten kommen kostenlos über [Intervals.icu](https://intervals.icu) (Garmin, Coros, Polar, Suunto und andere), der Coach läuft über dein Konto bei ChatGPT, Claude oder Gemini.
+It is built with Next.js and Electron. Training data comes for free from [Intervals.icu](https://intervals.icu) (Garmin, Coros, Polar, Suunto and others). The coach uses your own ChatGPT, Claude or Gemini account.
 
-**[Zur Webseite mit Bildern und Videos](https://marcgabschneider.github.io/Laufwerk/)**
+## Getting started
 
-## Starten
+Download the app for Mac or Windows, open it and follow the three steps on the start screen.
 
-**[App für Mac und Windows herunterladen](https://github.com/marcgabschneider/Laufwerk/releases/latest)**, öffnen und den drei Schritten auf dem Startbildschirm folgen.
-
-Oder aus dem Quellcode, mit [Node.js](https://nodejs.org) ab Version 20:
+Or run it from source with [Node.js](https://nodejs.org) 20 or newer:
 
 ```bash
 git clone https://github.com/marcgabschneider/Laufwerk.git
@@ -18,4 +18,4 @@ cd Laufwerk/web && npm install
 cd ../desktop && npm install && npm start
 ```
 
-[MIT](LICENSE) · kein offizielles Produkt von Garmin oder Intervals.icu · keine medizinische Beratung
+[MIT](LICENSE) · not an official product of Garmin or Intervals.icu · not medical advice
