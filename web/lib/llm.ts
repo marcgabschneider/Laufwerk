@@ -155,7 +155,7 @@ function runCli(name: string, bin: string, args: (dir: string) => string[], stdi
     for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(cwd, f), text);
     const done = () => { clearTimeout(timer); fs.rm(cwd, { recursive: true, force: true }, () => {}); };
     // eine .js-Datei (z. B. cli.js der Claude-CLI unter Windows) läuft mit Node
-    const js = /\.m?js$/.test(bin), p = spawn(js ? process.execPath : bin, [...(js ? [bin] : []), ...args(cwd)], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const js = /\.m?js$/.test(bin), p = spawn(js ? process.execPath : bin, [...(js ? [bin] : []), ...args(cwd)], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
     const timer = setTimeout(() => { p.kill('SIGTERM'); reject(new LlmError(`${name} hat nicht rechtzeitig geantwortet`, 504)); }, timeoutMs);
     p.stdout.setEncoding('utf8').on('data', d => { out += d; }); p.stderr.setEncoding('utf8').on('data', d => { err += d; });

@@ -24,6 +24,8 @@ jobs:
         working-directory: web
       - run: npm ci --no-audit --no-fund
         working-directory: desktop
+      - run: node --test test/einrichten.test.js
+        working-directory: desktop
       - name: DMG bauen
         run: npm run dmg
         working-directory: desktop
@@ -46,3 +48,10 @@ jobs:
             ${{ runner.temp }}/laufwerk.png
           if-no-files-found: error
           retention-days: 7 # privates Repo: nur 500 MB Speicher frei
+      # nach dem Hochladen: ein Fehler hier hält das DMG nicht auf
+      - name: Claude Code und Codex wirklich installieren
+        working-directory: desktop
+        run: |
+          node -e "
+          const e = require('./einrichten');
+          (async () => { for (const s of Object.keys(e.TOOLS)) { await e.install(s); console.log(s, e.toolPath(s), 'angemeldet:', await e.ready(s)); } })().catch(x => { console.error(x); process.exit(1); });"

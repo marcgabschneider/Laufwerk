@@ -3,14 +3,15 @@
   "productName": "Laufwerk",
   "version": "0.1.0",
   "private": true,
-  "description": "Laufwerk als Mac-App: eigenes Fenster, Server läuft im Hintergrund",
+  "description": "Laufwerk als Desktop-App: eigenes Fenster, Server läuft im Hintergrund",
   "author": "Laufwerk",
   "main": "main.js",
   "scripts": {
     "server": "node server-bauen.mjs",
     "start": "npm run server && electron .",
     "dmg": "npm run server && electron-builder --mac dmg --arm64 --x64 --publish never",
-    "test": "node test/start.mjs"
+    "exe": "npm run server && electron-builder --win nsis --x64 --publish never",
+    "test": "node --test test/einrichten.test.js && node test/start.mjs"
   },
   "devDependencies": {
     "electron": "^45.8.2",
@@ -18,7 +19,7 @@
   },
   "build": {
     "appId": "de.laufwerk.app",
-    "files": ["main.js"],
+    "files": ["main.js", "einrichten.js", "einrichten.html"],
     "afterPack": "./server-kopieren.js",
     "artifactName": "${productName}-${version}-${arch}.${ext}",
     "directories": { "output": "dist" },
@@ -28,6 +29,7 @@
       "hardenedRuntime": false,
       "notarize": false,
       "darkModeSupport": true
-    }
+    },
+    "win": { "target": "nsis" }
   }
 }

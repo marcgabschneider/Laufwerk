@@ -18,9 +18,9 @@ Lauf-Dashboard mit KI-Coach für den eigenen Rechner. Aktivitäten kommen über 
 2. Einstellungen → Verbindungen: Uhr verbinden und „Geplante Trainingseinheiten hochladen“ aktivieren. Ältere Aktivitäten holst du mit „Alte Daten herunterladen“. Strava allein reicht nicht, weil Intervals.icu Strava-Aktivitäten nicht weitergibt.
 3. Einstellungen → „Developer Settings“: API-Schlüssel erzeugen. Du trägst ihn später in Laufwerk ein.
 
-**2. KI**, eine davon:
+**2. KI**, eine davon. Mit der Mac- oder Windows-App musst du für ein Abo nichts vorbereiten, sie richtet Claude Code oder Codex beim ersten Start ein:
 
-| KI | Vorbereitung |
+| KI | Vorbereitung ohne App |
 |---|---|
 | Claude-Abo | `curl -fsSL https://claude.ai/install.sh \| bash`, dann `claude` starten und anmelden |
 | ChatGPT-Abo | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh`, dann `codex login` |
@@ -38,7 +38,19 @@ Ab macOS 13, ohne Terminal und Browser.
 1. In diesem Repo: *Actions* → *Mac-App* → letzter Lauf → *Artifacts* → `Laufwerk-Mac`. `arm64` ist für Apple-Prozessoren (M1 und neuer), `x64` für Intel.
 2. DMG öffnen, Laufwerk in *Programme* ziehen und starten.
 3. Beim ersten Start blockiert macOS die App, weil sie nicht bei Apple beglaubigt ist. Freigeben: *Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen*.
-4. KI wählen. Später änderst du sie im Menü *KI*.
+4. KI wählen. Bei einem Abo installiert Laufwerk auf Wunsch Claude Code oder Codex und öffnet die Anmeldeseite im Browser. Später änderst du die KI im Menü *KI*.
+
+### Windows-App
+
+Einmal selbst bauen, braucht [Node.js](https://nodejs.org) ab Version 20:
+
+```bash
+git clone https://github.com/marcgabschneider/Laufwerk.git
+cd Laufwerk/web && npm install
+cd ../desktop && npm install && npm run exe
+```
+
+`desktop/dist/Laufwerk-…-x64.exe` installiert Laufwerk mit Symbol auf dem Desktop. Die KI-Einrichtung läuft wie auf dem Mac.
 
 ### Aus dem Quellcode (Windows, Linux, macOS)
 
@@ -64,7 +76,7 @@ Nach einem Update `npm install` und `npm run build` wiederholen.
 
 ## Konfiguration
 
-In `web/.env.local`, in der Mac-App über das Menü *KI*. Danach Laufwerk neu starten.
+In `web/.env.local`, in der App über das Menü *KI* → *API-Schlüssel oder lokales Modell*. Danach Laufwerk neu starten.
 
 | Variable | Bedeutung |
 |---|---|
@@ -74,7 +86,7 @@ In `web/.env.local`, in der Mac-App über das Menü *KI*. Danach Laufwerk neu st
 | `LLM_API_KEY` | nur mit API |
 | `CLAUDE_BIN`, `CODEX_BIN` | Pfad zum Programm, falls Laufwerk es nicht findet |
 | `LAUFWERK_UPLOAD_DAYS` | so viele Tage gehen als Workouts an Intervals.icu (Standard 14) |
-| `LAUFWERK_DATA_DIR` | Datenordner (Standard `web/data`, in der Mac-App fest) |
+| `LAUFWERK_DATA_DIR` | Datenordner, falls nicht der Standard (siehe unten); in der App mit vollem Pfad |
 
 - **Websuche** nutzt nur der Coach, nicht die Planung. Lokale Modelle haben keine. Bei der Claude API muss sie in der Anthropic Console erlaubt sein.
 - **Gemini:** Der Coach kann den Plan dort noch nicht selbst ändern.
@@ -83,7 +95,10 @@ In `web/.env.local`, in der Mac-App über das Menü *KI*. Danach Laufwerk neu st
 
 ## Daten und Datenschutz
 
-- Alles liegt lokal im Datenordner: `web/data/`, in der Mac-App `~/Library/Application Support/Laufwerk/daten`. Backup: Ordner kopieren.
+- Alles liegt lokal im Datenordner. Backup: Ordner kopieren.
+  - aus dem Quellcode: `web/data/`
+  - Mac-App: `~/Library/Application Support/Laufwerk/daten`
+  - Windows-App: `%APPDATA%\Laufwerk\daten`
 - Dort steht auch dein Intervals.icu-Schlüssel im Klartext. Den Ordner also nicht weitergeben. „Trennen“ in den Einstellungen löscht den Schlüssel.
 - Aktivitäten und Workouts laufen über Intervals.icu. Für Coach und Plan gehen Zusammenfassungen deiner Trainingsdaten an die gewählte KI, mit einem lokalen Modell bleiben sie auf dem Rechner.
 - Intervals.icu hat angekündigt, den API-Zugriff auf Garmin-Daten eventuell einzuschränken. Dann bleibt der Import von Dateien (`.fit`, `.gpx`, `.csv`).
@@ -104,7 +119,7 @@ Gespeichert wird je Nutzer in Markdown-Notizen unter `users/<id>/`, die du auch 
 | Intervals.icu lehnt den Zugang ab | API-Schlüssel neu erzeugen und neu verbinden |
 | Wenige oder keine Aktivitäten | Bei Intervals.icu die Verbindung prüfen und „Alte Daten herunterladen“ |
 | Workouts fehlen auf der Uhr | Bei Intervals.icu „Geplante Trainingseinheiten hochladen“ aktivieren |
-| Mac-App startet nicht | Protokoll: `~/Library/Application Support/Laufwerk/laufwerk.log` |
+| App startet nicht | Protokoll `laufwerk.log`, liegt neben dem Datenordner der App |
 
 ## Entwicklung
 
@@ -112,7 +127,7 @@ Gespeichert wird je Nutzer in Markdown-Notizen unter `users/<id>/`, die du auch 
 frontend/    Oberfläche (app.html, app.js)
 engine/      Trainingslogik: Zonen, Belastung, Prognosen, Workout-Notation, FIT-Export
 web/         Next.js-Server: Schnittstellen, Speicher, KI, Intervals.icu, Prompts
-desktop/     Mac-App (Electron) um den Server
+desktop/     Mac- und Windows-App (Electron) um den Server
 openspec/    Anforderungen und Änderungen
 ```
 
@@ -120,8 +135,9 @@ openspec/    Anforderungen und Änderungen
 cd web && npm run dev                      # Entwicklungsserver auf http://127.0.0.1:3000
 cd engine && npm install                   # einmalig, für die Tests
 cd web && npm test                         # Tests für Trainingslogik und Server
-cd desktop && npm install && npm start     # App-Fenster starten
+cd desktop && npm install && npm start     # App-Fenster starten; Tests: npm test
 cd desktop && npm run dmg                  # DMG bauen, nur auf einem Mac
+cd desktop && npm run exe                  # Windows-Installer bauen
 ```
 
 Änderungen in `frontend/` zeigt der Entwicklungsserver erst nach `npm run ui` in `web/`.
