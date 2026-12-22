@@ -32,7 +32,8 @@ function fail(msg) { quitting = true; dialog.showErrorBox('Laufwerk', `${msg}\n\
 // ------------------------------------------------------------ window and menu
 const outside = u => { if (/^https?:/.test(u)) shell.openExternal(u); };
 function openWindow() {
-  win = new BrowserWindow({ width: 1440, height: 920, minWidth: 380, minHeight: 500, title: 'Laufwerk', backgroundColor: '#F1F3F0' });
+  win = new BrowserWindow({ width: 1440, height: 920, minWidth: 380, minHeight: 500, title: 'Laufwerk', backgroundColor: '#F1F3F0',
+    icon: app.isPackaged ? undefined : path.join(__dirname, 'build/icon.png') }); // the built app carries its icon itself
   win.on('page-title-updated', e => e.preventDefault());
   win.on('closed', () => { win = null; });
   // links to other websites open in the browser, never inside the app

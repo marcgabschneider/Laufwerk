@@ -1251,8 +1251,9 @@ const BRAND = '<div class="brand"><span class="lane" aria-hidden="true"></span><
 function startDone() {
   document.activeElement.blur(); // a half-typed field still saves
   S.profile.start = 'fertig'; save('profile');
-  $('#start').innerHTML = `<div class="start-go" role="status"><svg viewBox="0 0 240 130" aria-hidden="true">${[0, 1, 2].map(i => `<rect x="${8 + i * 13}" y="${8 + i * 13}" width="${224 - i * 26}" height="${114 - i * 26}" rx="${57 - i * 13}" pathLength="1" style="animation-delay:${i * .18}s"/>`).join('')}</svg><h2>${S.profile.name ? `Los geht’s, ${esc(S.profile.name)}` : 'Los geht’s'}</h2></div>`;
-  setTimeout(() => { S.tab = 'heute'; closeStart(true); }, 2200);
+  const leg = c => `<g class="bein ${c}"><path d="M25 42v15"/><g class="wade"><path d="M25 57v13h5"/></g></g>`, arm = c => `<g class="arm ${c}"><path d="M31 22l-1 11 9 5"/></g>`;
+  $('#start').innerHTML = `<div class="start-go" role="status"><div class="start-bars" aria-hidden="true"><i></i><i></i><i></i><div class="start-run"><svg viewBox="0 0 54 72">${leg('gegen')}${arm('')}<circle cx="37" cy="8" r="7"/><path d="M32 21l-7 21"/>${leg('')}${arm('gegen')}</svg></div></div><h2>${S.profile.name ? `Los geht’s, ${esc(S.profile.name)}` : 'Los geht’s'}</h2></div>`;
+  setTimeout(() => { S.tab = 'heute'; closeStart(true); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 1200 : 3500);
 }
 /** Shows the normal interface; until then it is covered and not reachable by keyboard */
 function closeStart(fade) {
