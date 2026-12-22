@@ -118,6 +118,7 @@ openspec/    Anforderungen und Änderungen
 
 ```bash
 cd web && npm run dev                      # Entwicklungsserver auf http://127.0.0.1:3000
+cd engine && npm install                   # einmalig, für die Tests
 cd web && npm test                         # Tests für Trainingslogik und Server
 cd desktop && npm install && npm start     # App-Fenster starten
 cd desktop && npm run dmg                  # DMG bauen, nur auf einem Mac

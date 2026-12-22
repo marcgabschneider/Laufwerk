@@ -45,3 +45,4 @@ jobs:
             desktop/dist/*.dmg
             ${{ runner.temp }}/laufwerk.png
           if-no-files-found: error
+          retention-days: 7 # privates Repo: nur 500 MB Speicher frei
