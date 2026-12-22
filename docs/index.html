@@ -27,7 +27,7 @@ video,img{display:block;width:100%;height:auto}
 .btn{display:inline-flex;align-items:center;gap:12px;min-height:56px;padding:8px 22px;border-radius:10px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600;line-height:1.2}
 .btn svg{width:24px;height:24px;flex:none;fill:currentColor} .btn small{display:block;font-weight:400;font-size:.86rem}
 .btn:hover{background:var(--track)} .btn.alt{background:#fff;color:var(--ink)} .btn.alt:hover{background:#E4E8E4}
-.btn:focus-visible,a:focus-visible,video:focus-visible{outline:3px solid #fff;outline-offset:3px;box-shadow:0 0 0 6px var(--ink)}
+.btn:focus-visible,button:focus-visible,a:focus-visible,video:focus-visible{outline:3px solid #fff;outline-offset:3px;box-shadow:0 0 0 6px var(--ink)}
 .row{display:flex;flex-wrap:wrap;gap:12px}
 
 .hero{position:relative;background:var(--ink);color:#fff;isolation:isolate;min-height:min(86vh,800px);display:grid;grid-template-rows:auto 1fr;overflow:hidden}
@@ -35,6 +35,9 @@ video,img{display:block;width:100%;height:auto}
 .hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#0b1210e0 0,#0b1210a0 48%,#0b121040 100%)}
 .brand{display:flex;align-items:center;gap:12px;font:700 1.7rem "Barlow Condensed",sans-serif;padding-block:22px}
 .brand i{width:24px;height:16px;background:repeating-linear-gradient(90deg,var(--accent) 0 6px,transparent 6px 9px)}
+.lang{margin-left:auto;display:flex;gap:4px}
+.lang button{min-width:44px;min-height:44px;border:0;border-radius:8px;background:none;color:#fff;font:600 1rem Barlow,sans-serif;cursor:pointer}
+.lang button:hover{background:#ffffff26} .lang button[aria-pressed=true]{background:#fff;color:var(--ink)}
 .hero .txt{align-self:end;padding-block:40px clamp(40px,8vh,88px);display:grid;gap:22px}
 h1{font-size:clamp(2.9rem,8vw,6.2rem);line-height:.96;max-width:12ch}
 .hero p{font-size:clamp(1.1rem,1.6vw,1.3rem);max-width:46ch} .hero .fine{font-size:.95rem}
@@ -64,7 +67,7 @@ footer{background:var(--ink);color:#DCE1DC;padding-block:48px;font-size:.95rem} 
 <body>
 <header class="hero">
   <video data-auto muted loop playsinline preload="none" poster="media/hero.jpg" aria-hidden="true" tabindex="-1"><source src="media/hero.mp4" type="video/mp4"></video>
-  <div class="in"><div class="brand"><i aria-hidden="true"></i>Laufwerk</div></div>
+  <div class="in"><div class="brand"><i aria-hidden="true"></i>Laufwerk<div class="lang" role="group" aria-label="Sprache / Language"><button type="button" lang="de" title="Deutsch" aria-pressed="true">DE</button><button type="button" lang="en" title="English" aria-pressed="false">EN</button></div></div></div>
   <div class="in txt">
     <h1>Dein Lauftraining an einem Ort</h1>
     <p>Laufwerk zeigt deine Läufe, schreibt mit dir einen Trainingsplan und schickt die Workouts auf deine Uhr. Mit einem Coach, dem du einfach schreibst.</p>
@@ -124,6 +127,67 @@ footer{background:var(--ink);color:#DCE1DC;padding-block:48px;font-size:.95rem} 
   <p>Kein offizielles Produkt von Garmin, Intervals.icu, OpenAI, Anthropic oder Google. Keine medizinische Beratung.</p>
 </div></footer>
 <script>
+// German is in the markup; this maps each German text to its English one. Change a text above, change its key here.
+const EN = {
+  'Laufwerk – Lauf-Dashboard mit KI-Coach': 'Laufwerk – running dashboard with an AI coach',
+  'Dein Lauftraining an einem Ort': 'All your run training in one place',
+  'Laufwerk zeigt deine Läufe, schreibt mit dir einen Trainingsplan und schickt die Workouts auf deine Uhr. Mit einem Coach, dem du einfach schreibst.': 'Laufwerk shows your runs, writes a training plan with you and sends the workouts to your watch. With a coach you can simply message.',
+  'Download für Windows': 'Download for Windows',
+  'Windows 10 und 11': 'Windows 10 and 11',
+  'Download für Mac': 'Download for Mac',
+  'Apple-Chip (M1 und neuer)': 'Apple chip (M1 and newer)',
+  'GitHub-Repo': 'GitHub repo',
+  'Quellcode ansehen': 'View the source code',
+  'Kostenlos und quelloffen.': 'Free and open source. The app itself is in German.',
+  'Version für Macs mit Intel-Chip': 'Version for Macs with an Intel chip',
+  'Laufwerk im Überblick': 'Laufwerk at a glance',
+  'Kurzfilm ohne Ton: Laufen, Uhr, Trainingsplanung und Laufwerk am Bildschirm': 'Short silent film: running, a watch, training planning and Laufwerk on screen',
+  'Ein Plan, der zu dir passt': 'A plan that fits you',
+  'Du nennst Strecke, Termin und Zielzeit. Der Coach liest deine letzten Wochen und schreibt daraus einen Plan bis zum Wettkampf, mit Aufbau, Entlastungswochen und deinen Wünschen.': 'You give the distance, date and goal time. The coach reads your recent weeks and writes a plan up to race day, with a build-up, recovery weeks and your preferences.',
+  'Aufnahme: Trainingsplan für einen Halbmarathon anlegen': 'Recording: creating a training plan for a half marathon',
+  'Schreib deinem Coach': 'Message your coach',
+  'Keine Zeit am Samstag? Müde Beine? Sag es ihm. Er verschiebt, ändert oder streicht die Einheit, auf Wunsch auch ganz ohne Trainingsplan. Seine letzte Änderung nimmst du mit einem Klick zurück.': 'No time on Saturday? Tired legs? Just say so. The coach moves, changes or drops the workout, and can plan single workouts without a training plan too. You can undo its last change with one click.',
+  'Aufnahme: Der Coach ändert eine Einheit im Kalender': 'Recording: the coach changes a workout in the calendar',
+  'Vom Kalender auf die Uhr': 'From the calendar to your watch',
+  'Geplantes und Gelaufenes stehen nebeneinander. Ein Klick auf „Synchronisieren“ sendet die nächsten 14 Tage über Intervals.icu an deine Uhr, mit Pace-Vorgaben für jeden Abschnitt.': 'Planned and completed runs sit side by side. One click on “Synchronisieren” (sync) sends the next 14 days to your watch via Intervals.icu, with pace targets for every section.',
+  'Kalender mit gelaufenen und geplanten Einheiten': 'Calendar with completed and planned workouts',
+  'Sieh, wie fit du bist': 'See how fit you are',
+  'Fitness, Ermüdung und Form, Wochenumfänge, Pace-Zonen und Prognosen von 5 km bis Marathon. Neue Bestzeiten erkennt Laufwerk von selbst.': 'Fitness, fatigue and form, weekly mileage, pace zones and race predictions from 5 km to the marathon. Laufwerk spots new personal bests by itself.',
+  'Übersicht mit Fitnesswerten und nächster Einheit': 'Overview with fitness figures and the next workout',
+  'Jeder Lauf im Detail': 'Every run in detail',
+  'Pace, Puls und Höhe im Verlauf, dazu Kilometer-Splits und Intervalle.': 'Pace, heart rate and elevation over the run, plus kilometre splits and intervals.',
+  'Detailansicht eines Intervalltrainings': 'Detail view of an interval session',
+  'In drei Schritten startklar': 'Ready in three steps',
+  'KI verbinden': 'Connect an AI',
+  'ChatGPT, Claude oder Gemini mit deinem eigenen Konto. Die Anmeldung öffnet sich im Browser. Es geht auch ohne KI.': 'ChatGPT, Claude or Gemini with your own account. Sign-in opens in your browser. It also works without an AI.',
+  'Intervals.icu verbinden': 'Connect Intervals.icu',
+  'Der kostenlose Dienst holt deine Läufe von Garmin, Coros, Polar, Suunto und anderen.': 'This free service fetches your runs from Garmin, Coros, Polar, Suunto and others.',
+  'Profil ausfüllen': 'Fill in your profile',
+  'Ein paar Angaben, damit Coach und Plan zu dir passen.': 'A few details so that the coach and the plan suit you.',
+  'Aufnahme: der erste Start von Laufwerk': 'Recording: the first start of Laufwerk',
+  'Deine Daten': 'Your data',
+  'Läufe, Pläne und Chats liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfassungen davon an die KI, die du gewählt hast. Geplante Workouts gehen an Intervals.icu.': 'Laufwerk stores runs, plans and chats only on your computer. For the coach and the plan, summaries of them go to the AI you chose. Planned workouts go to Intervals.icu.',
+  'Das brauchst du': 'What you need',
+  'Ein kostenloses Konto bei Intervals.icu. Für den Coach ein Konto bei ChatGPT, ein Claude-Abo oder ein Google-Konto (ab 18 Jahren). Es gelten die Nutzungsgrenzen deines Kontos.': 'A free Intervals.icu account. For the coach, a ChatGPT account, a Claude subscription or a Google account (18 and over). The usage limits of your account apply.',
+  'Beim ersten Öffnen': 'Opening it for the first time',
+  'Die App ist nicht bei Microsoft oder Apple registriert, deshalb kommt einmal eine Warnung.': 'The app is not registered with Microsoft or Apple, so you will see a warning once.',
+  'Weitere Informationen → Trotzdem ausführen.': 'More info → Run anyway.',
+  'Laufwerk in „Programme“ ziehen und starten. Dann Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen.': 'Drag Laufwerk to “Applications” and start it. Then System Settings → Privacy & Security → Open Anyway.',
+  'MIT-Lizenz': 'MIT License',
+  'Alle Aufnahmen aus Laufwerk zeigen eine erfundene Läuferin. Wartezeiten der KI sind herausgeschnitten. Laufvideos:': 'All recordings of Laufwerk show an invented runner. AI waiting times are cut out. Running videos:',
+  'Kein offizielles Produkt von Garmin, Intervals.icu, OpenAI, Anthropic oder Google. Keine medizinische Beratung.': 'Not an official product of Garmin, Intervals.icu, OpenAI, Anthropic or Google. Not medical advice.',
+};
+const texts = [];
+const collect = (get, set) => { const de = get(), en = EN[de.trim()]; if (en) texts.push(l => set(l === 'en' ? de.replace(de.trim(), () => en) : de)); };
+const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+for (let n; n = walk.nextNode();) { const t = n; collect(() => t.data, v => t.data = v); }
+for (const a of ['alt', 'aria-label']) document.querySelectorAll(`[${a}]`).forEach(e => collect(() => e.getAttribute(a), v => e.setAttribute(a, v)));
+collect(() => document.title, v => document.title = v);
+const langs = document.querySelectorAll('.lang button');
+const setLang = l => { document.documentElement.lang = l; texts.forEach(f => f(l)); langs.forEach(b => b.setAttribute('aria-pressed', b.lang === l)); };
+langs.forEach(b => b.onclick = () => { setLang(b.lang); try { localStorage.setItem('lang', b.lang); } catch {} });
+try { if (localStorage.getItem('lang') === 'en') setLang('en'); } catch {}
+
 // plays clips only while they are visible; with reduced motion they stay still and get controls
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const seen = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? e.target.play().catch(() => {}) : e.target.pause()), { threshold: .25 });
