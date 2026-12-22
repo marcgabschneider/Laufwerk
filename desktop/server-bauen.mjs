@@ -10,7 +10,6 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(from, out, { recursive: true, dereference: true });
 fs.cpSync(path.join(web, '.next-desktop/static'), path.join(out, '.next-desktop/static'), { recursive: true });
 fs.cpSync(path.join(web, 'public'), path.join(out, 'public'), { recursive: true });
-fs.copyFileSync(path.join(web, '.env.example'), path.join(out, 'vorlage.env'));
 // image optimisation: unused, and its native code would tie the folder to one processor type
 for (const d of ['sharp', '@img']) fs.rmSync(path.join(out, 'node_modules', d), { recursive: true, force: true });
 // the folder is passed on to other people: never with personal data or keys

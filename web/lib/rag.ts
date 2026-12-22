@@ -85,7 +85,7 @@ async function embedScores(chunks: Chunk[], query: string): Promise<number[] | n
 }
 
 const PINNED: Record<string, string[]> = {
-  coach: ['Leistung.md › Leistungswerte', 'Leistung.md › Trainingszonen', 'Belastung.md › Check-in', 'Belastung.md › Kennzahlen', 'Belastung.md › Trainings der letzten 7 Tage', 'Belastung.md › Letzte 4 Wochen', 'Plan.md › Ziel', 'Plan.md › Nächste 14 Tage', 'Plan.md › Soll/Ist', 'Vorlage.md › Stand', 'Vorlage.md › Vorlagenwochen ab jetzt'],
+  coach: ['Leistung.md › Leistungswerte', 'Leistung.md › Trainingszonen', 'Belastung.md › Check-in', 'Belastung.md › Kennzahlen', 'Belastung.md › Trainings der letzten 7 Tage', 'Belastung.md › Letzte 4 Wochen', 'Plan.md › Ziel', 'Plan.md › Nächste 14 Tage', 'Plan.md › Soll/Ist', 'Einzelne Einheiten.md › Nächste 14 Tage', 'Einzelne Einheiten.md › Soll/Ist', 'Vorlage.md › Stand', 'Vorlage.md › Vorlagenwochen ab jetzt'],
   plan: ['Leistung.md › Leistungswerte', 'Leistung.md › Trainingszonen', 'Leistung.md › Wettkampfprognosen', 'Belastung.md › Check-in', 'Belastung.md › Kennzahlen', 'Belastung.md › Trainings der letzten 7 Tage', 'Belastung.md › Letzte 4 Wochen', 'Historie.md › Status', 'Historie.md › Wettkämpfe', 'Historie.md › Wochenumfang']
 };
 

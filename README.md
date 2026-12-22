@@ -2,11 +2,11 @@
 
 Lauf-Dashboard mit KI-Coach für den eigenen Rechner: zeigt deine Läufe, erstellt mit dir einen Trainingsplan und schickt ihn auf die Uhr.
 
-Es basiert auf Next.js und Electron. Die Trainingsdaten kommen kostenlos über [Intervals.icu](https://intervals.icu) (Garmin, Coros, Polar, Suunto und andere), der Coach läuft über dein Claude- oder ChatGPT-Abo, einen API-Schlüssel oder ein lokales Modell.
+Es basiert auf Next.js und Electron. Die Trainingsdaten kommen kostenlos über [Intervals.icu](https://intervals.icu) (Garmin, Coros, Polar, Suunto und andere), der Coach läuft über dein Konto bei ChatGPT, Claude oder Gemini.
 
 ## Starten
 
-**[App für Mac und Windows herunterladen](https://github.com/marcgabschneider/Laufwerk/releases/latest)**, öffnen, KI wählen und den API-Schlüssel von Intervals.icu eintragen.
+**[App für Mac und Windows herunterladen](https://github.com/marcgabschneider/Laufwerk/releases/latest)**, öffnen und den drei Schritten auf dem Startbildschirm folgen.
 
 Oder aus dem Quellcode, mit [Node.js](https://nodejs.org) ab Version 20:
 

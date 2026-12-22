@@ -50,9 +50,32 @@ test('codex-cli: no commands or files, functions through the answer, readable er
   assert.equal((await chat(req(false)) as any).content[0].text, '{"weeks":[]}');
   got = JSON.parse(fs.readFileSync(seen, 'utf8')); assert.ok(got.args.includes('web_search="disabled"') && !got.args.includes('--output-schema')); assert.equal(got.args[got.args.indexOf('--model') + 1], 'gpt-x');
 
-  fake({ err: 'WARNING: x\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.' }); await assert.rejects(chat(req(false)), /codex login/);
+  fake({ err: 'WARNING: x\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.' }); await assert.rejects(chat(req(false)), /nicht angemeldet.*Einstellungen/);
   fake({ err: 'Error: Unknown feature flag: view_image' }); await assert.rejects(chat(req(false)), /aktualisieren/);
   fake({ out: [{ type: 'turn.failed', error: { message: 'You hit your usage limit' } }] }); await assert.rejects(chat(req(false)), (e: any) => e.status === 429);
+});
+
+test('gemini-cli: files and commands denied, functions through the answer, readable errors', async () => {
+  const { chat } = await import('../lib/llm');
+  env({ LLM_API_STYLE: 'gemini-cli' });
+  process.env.AGY_BIN = path.join(dir, 'agy.js'); const seen = path.join(dir, 'agy.json');
+  fs.writeFileSync(process.env.AGY_BIN, `const fs=require('fs');if(process.argv[2]==='conversations'){fs.writeFileSync(${JSON.stringify(seen + '.clean')},process.argv.slice(2).join(' '));process.exit()}let s='';const f=JSON.parse(process.env.FAKE_AGY);if(f.err)console.error(f.err);process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>{if(f.hang)return setTimeout(()=>{},60000);const a=process.argv.slice(2),at=k=>a[a.indexOf(k)+1];fs.writeFileSync(${JSON.stringify(seen)},JSON.stringify({args:a,msg:JSON.parse(s).message.content,settings:JSON.parse(fs.readFileSync(at('--settings')))}));console.log('{"event":"init"}');console.log(JSON.stringify({event:'result',result:f.result}))});`);
+  const fake = (f: any) => { process.env.FAKE_AGY = JSON.stringify(f); }, got = () => JSON.parse(fs.readFileSync(seen, 'utf8'));
+  const tools = [{ name: 'set_workout', description: 'legt an', input_schema: { type: 'object' } }];
+
+  fake({ result: { conversation_id: 'c1', status: 'SUCCESS', response: '', structured_output: { text: '', tool_calls: [{ name: 'set_workout', input: '{"date":"2026-12-24"}' }] } } });
+  const res: any = await chat({ ...req(true), system: 'Grüße', json: false, tools });
+  assert.equal(res.stop_reason, 'tool_use'); assert.deepEqual(res.content[0].input, { date: '2026-12-24' });
+  for (const d of ['read_file(*)', 'write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)']) assert.ok(got().settings.permissions.deny.includes(d), d);
+  assert.ok(!got().settings.permissions.deny.includes('read_url(*)')); assert.ok(got().args.includes('--json-schema')); assert.match(got().msg, /Grüße[^]*APP-FUNKTIONEN[^]*set_workout[^]*Plan suchen/);
+
+  fake({ result: { status: 'SUCCESS', response: '{"weeks":[]}' } });
+  assert.equal((await chat(req(false)) as any).content[0].text, '{"weeks":[]}'); assert.ok(got().settings.permissions.deny.includes('read_url(*)') && !got().args.includes('--json-schema'));
+  assert.equal(fs.readFileSync(seen + '.clean', 'utf8'), 'conversations clean --yes c1', 'conversation removed from the disk');
+
+  fake({ err: 'Authentication required. Please visit the URL', hang: true }); await assert.rejects(chat(req(false)), (e: any) => e.status === 401 && /Einstellungen/.test(e.message));
+  fake({ result: { status: 'ERROR', error: 'quota limit reached' } }); await assert.rejects(chat(req(false)), (e: any) => e.status === 429);
+  await assert.rejects(chat({ ...req(false), system: 'ü'.repeat(100_000) }), /zu lang/);
 });
 
 test('anthropic: server tools and pause_turn continuation', async () => {

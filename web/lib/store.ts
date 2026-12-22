@@ -48,7 +48,7 @@ export function removeFile(rel: string) { const file = abs(rel); try { fs.unlink
 export function writeText(rel: string, text: string) { writeAtomic(abs(rel), text); }
 
 // ---- documents as the UI names them (see frontend/app.js save/loadStored); stored as notes, see vault.ts
-export const DOC_NAMES = /^(profile|plan|checkins|chat|garmin|vorlage|rueckblicke|rueckblick-\d{4}-\d{2}-\d{2}|acts-index|acts-\d{4})$/;
+export const DOC_NAMES = /^(profile|plan|einheiten|checkins|chat|garmin|vorlage|rueckblicke|rueckblick-\d{4}-\d{2}-\d{2}|acts-index|acts-\d{4})$/;
 export const activityYears = () => activityYearsInVault();
 export const getDoc = (name: string): any | null => getVaultDoc(name);
 export const setDoc = (name: string, data: any) => setVaultDoc(name, data);

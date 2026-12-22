@@ -112,7 +112,7 @@ const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 // ---------------------------------------------------------------- documents
 const P = {
   profil: () => vaultPath('Profil.md'), leistung: () => vaultPath('Leistung.md'), vorlage: () => vaultPath('Vorlage.md'),
-  plan: () => vaultPath('Plan.md'), planDir: () => vaultPath('Plan'), checkins: () => vaultPath('Check-ins'),
+  plan: () => vaultPath('Plan.md'), planDir: () => vaultPath('Plan'), einheiten: () => vaultPath('Einzelne Einheiten.md'), checkins: () => vaultPath('Check-ins'),
   coach: () => vaultPath('Coach'), reviews: () => vaultPath('Rückblicke'), training: (y?: string) => y ? vaultPath('Training', y) : vaultPath('Training')
 };
 const weekFile = (w: any) => path.join(P.planDir(), `W${String(w.index).padStart(2, '0')} ${w.start}.md`);
@@ -195,6 +195,7 @@ export function getVaultDoc(name: string): any | null {
     case 'profile': { const d = data(P.profil()); if (!d) return null; const { updatedAt, isDemo, ...profile } = d; return clean({ profile, updatedAt, isDemo }); }
     case 'garmin': { const d = data(P.leistung()); return d && Object.keys(d).some(k => k !== 'vo2max_verlauf') ? d : null; } // Leistung.md may exist with generated text only
     case 'vorlage': return data(P.vorlage());
+    case 'einheiten': return data(P.einheiten());
     case 'plan': {
       const d = data(P.plan()); if (!d) return null;
       const weeks = listNotes(P.planDir()).map(f => data(f)).filter(Boolean).sort((a: any, b: any) => a.index - b.index);
@@ -223,6 +224,7 @@ export function setVaultDoc(name: string, doc: any) {
     case 'profile': { const p = doc.profile || {}; writeNote(P.profil(), { ...p, updatedAt: doc.updatedAt, isDemo: doc.isDemo }, profileBody(p)); return; }
     case 'garmin': writeNote(P.leistung(), withVo2History(doc), readNote(P.leistung()) ? undefined : '# Leistung\n'); return;
     case 'vorlage': if (doc) writeNote(P.vorlage(), doc, vorlageBody(doc)); return;
+    case 'einheiten': writeNote(P.einheiten(), doc, '# Einzelne Einheiten\n'); return; // sessions outside of a plan; the text comes from knowledge.ts
     case 'plan': {
       const { weeks = [], ...plan } = doc.plan || {};
       writeNote(P.plan(), plan, planBody({ ...plan, weeks }));
@@ -279,6 +281,7 @@ export function setVaultDoc(name: string, doc: any) {
 
 export function deleteVaultDoc(name: string) {
   if (name === 'plan') { removeNote(P.plan()); listNotes(P.planDir()).forEach(removeNote); }
+  else if (name === 'einheiten') removeNote(P.einheiten());
   else if (name === 'vorlage') removeNote(P.vorlage());
   else if (name === 'profile') removeNote(P.profil());
   else if (name === 'garmin') removeNote(P.leistung());

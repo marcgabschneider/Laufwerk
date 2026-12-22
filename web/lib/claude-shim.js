@@ -106,6 +106,11 @@
   var db = { doc: docRef };
   var caps = { db: db, user: user, sample: sample, downloads: downloads };
   window.claude = {
-    use: function (name) { return mePromise.then(function (me) { if (name === 'sample' && !(me.ai && me.ai.active)) return null; return caps[name] || null; }, function () { return name === 'downloads' ? downloads : null; }); }
+    use: function (name) {
+      return mePromise.then(function () {
+        if (name === 'sample' && !window.LAUFWERK_SERVER.ai.active) return null; // changes when an AI is chosen
+        return caps[name] || null;
+      }, function () { return name === 'downloads' ? downloads : null; });
+    }
   };
 })();

@@ -96,6 +96,13 @@ test('the same run from two sources is stored once, two runs on one day stay two
   assert.equal(E.mergeActivities([garmin], [evening]).added, 1);
 });
 
+test('a corrected run from Intervals.icu replaces the stored values, an unchanged one does not count', () => {
+  const a = { date: '2026-09-20', start: '2026-09-20T05:00:00.000Z', sport: 'run', name: 'Lauf', distance: 10099, duration: 2939, source: 'intervals' };
+  const r = E.mergeActivities([a], [Object.assign({}, a, { name: 'Stadtlauf', race: true })]);
+  assert.deepEqual([r.added, r.updated, r.activities.length, r.activities[0].name, r.activities[0].race], [0, 1, 1, 'Stadtlauf', true]);
+  assert.equal(E.mergeActivities([a], [Object.assign({}, a)]).updated, 0);
+});
+
 test('Garmin values replace the own estimates', () => {
   const garmin = { vo2max: 60.2, ltSpeed: 4.2778, ltHr: 187, maxHr: 205, restHr: 46, hrZoneFloors: [102, 137, 164, 179, 189],
     predictions: { 5000: 1090, 10000: 2214, '21097.5': 5081, 42195: 10984 }, predictionsDate: '2026-12-06' };

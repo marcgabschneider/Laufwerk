@@ -5,6 +5,7 @@ import * as S from '../lib/store';
 import * as I from '../lib/intervals';
 import E from '../lib/engine';
 import { loadActivities } from '../lib/activities';
+I.retry.waits = [0, 0, 0];
 
 const KEY_A = 'annaSchluessel1234567', KEY_B = 'benSchluessel12345678';
 type Call = { method: string; url: string; auth: string; ua: string; body: any };
@@ -46,7 +47,40 @@ test('errors: key removed from messages, 429 names the wait time', async () => {
     handler = () => ({ status: 500, json: { error: 'kaputt ' + KEY_A } });
     await assert.rejects(I.icu({ athleteId: '0', key: KEY_A }, 'GET', '/athlete/{id}'), (e: any) => !e.message.includes(KEY_A) && e.message.includes('***'));
     handler = () => ({ status: 429, headers: { 'retry-after': '42' } });
+    calls = [];
     await assert.rejects(I.icu({ athleteId: '0', key: KEY_A }, 'GET', '/athlete/{id}'), /in 42 s/);
+    assert.equal(calls.length, 1, 'waits longer than 30 s are left to the user');
+  });
+});
+
+test('reading survives glitches, writing is never repeated', async () => {
+  const c = { athleteId: '0', key: KEY_A }; let n = 0;
+  const cases: [string, any][] = [['server error', { status: 503, json: 'x' }], ['Cloudflare page', { status: 403, html: '<!DOCTYPE html><title>Just a moment' }], ['cut off', { html: '[{"id":' }], ['rate limit', { status: 429, headers: { 'retry-after': '0.001' } }]];
+  const real = (globalThis as any).fetch;
+  for (const [name, bad] of cases) {
+    n = 0;
+    (globalThis as any).fetch = async () => ++n < 3 ? new Response(bad.html ?? JSON.stringify(bad.json ?? ''), { status: bad.status || 200, headers: bad.headers }) : new Response('{"ok":1}');
+    assert.deepEqual(await I.icu(c, 'GET', '/x'), { ok: 1 }, name); assert.equal(n, 3, name);
+  }
+  n = 0; (globalThis as any).fetch = async () => { if (++n < 2) throw new TypeError('fetch failed'); return new Response('[]'); };
+  assert.deepEqual(await I.icu(c, 'GET', '/x'), []);
+  n = 0; (globalThis as any).fetch = async () => { n++; return new Response('down', { status: 500 }); };
+  await assert.rejects(I.icu(c, 'POST', '/x', {}), /500/); assert.equal(n, 1, 'POST');
+  n = 0; (globalThis as any).fetch = async () => { n++; return new Response('{"error":"no"}', { status: 403 }); };
+  await assert.rejects(I.icu(c, 'GET', '/x'), /API-Schlüssel prüfen/); assert.equal(n, 1, 'a refused key is final');
+  (globalThis as any).fetch = real;
+});
+
+test('later sync: old runs delivered late arrive, corrections replace the stored values', async () => {
+  const today = E.isoDate(new Date()), old = '2019-05-04'; let list: any[] = [run(1, today)];
+  handler = c => { const m = /oldest=([\d-]+)&newest=([\d-]+)&fields/.exec(c.url); return /\/activities\?/.test(c.url) ? { json: list.filter(a => a.start_date_local.slice(0, 10) >= m![1] && a.start_date_local.slice(0, 10) <= m![2]) } : { json: /wellness/.test(c.url) ? [] : athlete }; };
+  await S.runAs('carl', async () => {
+    await I.intervalsConnect('0', KEY_A);
+    assert.equal((await I.intervalsDownload()).added, 1);
+    list = [run(1, today, { name: 'Stadtlauf', race: true }), run(2, old)];
+    const r = await I.intervalsDownload(); assert.deepEqual([r.added, r.updated], [1, 1]);
+    const a = loadActivities(); assert.deepEqual(a.map(x => [x.date, x.name, !!x.race]), [[old, 'Lauf 2', false], [today, 'Stadtlauf', true]]);
+    assert.deepEqual([(await I.intervalsDownload()).added, (await I.intervalsDownload()).updated], [0, 0]);
   });
 });
 
@@ -58,7 +92,7 @@ test('download: own key per user, Strava stubs skipped, no duplicates, partial f
   calls = [];
   await S.runAs('ben', async () => {
     const r = await I.intervalsDownload();
-    assert.deepEqual([r.added, r.total, r.syncError], [2, 2, null]);
+    assert.deepEqual([r.added, r.total, r.hidden, r.syncError], [2, 2, 1, null]);
     assert.ok(calls.every(c => keyOf(c) === KEY_B), 'only Ben\'s key used');
     assert.ok(calls.some(c => c.url.includes('/athlete/i42/activities')), 'Ben\'s athlete id used');
     const m = S.getDoc('garmin');
@@ -88,6 +122,17 @@ test('mapping and splits', () => {
   assert.equal(splits[2].partial, true);
   assert.ok(series.length <= 700 && series[0].hr === 150);
   assert.ok(I.windows('2024-06-01', new Date('2026-12-07T10:00:00Z')).length === 3);
+});
+
+test('single sessions without a plan are sent and removed again', async () => {
+  await S.runAs('dora', async () => {
+    handler = c => ({ json: c.method === 'PUT' ? { eventsDeleted: 1 } : c.method === 'POST' ? [] : athlete });
+    await I.intervalsConnect('0', KEY_A); const date = E.isoDate(E.addDays(new Date(), 1));
+    S.setDoc('einheiten', { days: [{ date, dow: E.dowMon(date), type: 'easy', title: 'Lockerer Lauf', dsl: 'RUN 40min 5:30-5:50', notes: '' }] });
+    calls = []; assert.equal((await I.intervalsUpload()).created, 1);
+    assert.deepEqual([calls[0].body[0].start_date_local, calls[0].body[0].name, calls[0].body[0].description], [date + 'T00:00:00', 'LW · Lockerer Lauf', '- 40m 5:30-5:50/km Pace']);
+    S.deleteDoc('einheiten'); assert.equal((await I.intervalsUpload()).deleted, 1);
+  });
 });
 
 test('plan: text syntax, upsert by external id, removed days deleted, foreign workouts untouched', async () => {

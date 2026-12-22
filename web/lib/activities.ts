@@ -8,13 +8,14 @@ export function loadActivities(): Activity[] {
   return out.sort((a, b) => (a.start || a.date) < (b.start || b.date) ? -1 : 1);
 }
 
-/** Merge new activities into the activity notes, then refresh the knowledge base */
-export function mergeAndStore(incoming: Activity[]) {
-  const { activities, added } = E.mergeActivities(loadActivities(), incoming);
+/** Merge new activities into the activity notes, then refresh the knowledge base; returns how many are new */
+export const mergeAndStore = (incoming: Activity[]): number => mergeActivitiesAndStore(incoming).added;
+export function mergeActivitiesAndStore(incoming: Activity[]): { added: number; updated: number } {
+  const { activities, added, updated } = E.mergeActivities(loadActivities(), incoming);
   const byYear: Record<string, Activity[]> = {};
   activities.forEach((a: Activity) => { (byYear[a.date.slice(0, 4)] ||= []).push(a); });
-  for (const [y, list] of Object.entries(byYear)) setDoc(`acts-${y}`, { rows: list.map(E.packAct) });
+  if (added || updated) for (const [y, list] of Object.entries(byYear)) setDoc(`acts-${y}`, { rows: list.map(E.packAct) });
   if (!getDoc('profile')) setDoc('profile', { profile: { daysPerWeek: null, longRunDay: 6, efforts: [], history: [] }, updatedAt: new Date().toISOString() });
   rebuildKnowledge();
-  return added as number;
+  return { added, updated };
 }

@@ -1,15 +1,42 @@
-// Opens the real app with an empty data folder and clicks through the first steps.
+// Opens the real app with an empty data folder and clicks through the start screen and the first steps.
+// SCREENSHOT=<folder> stores pictures of every step
 // node test/start.mjs [app binary]   without argument: Electron from node_modules with desktop/server
 import { spawn } from 'child_process';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 const here = path.dirname(fileURLToPath(import.meta.url)), bin = process.argv[2], PORT = 9444, sleep = ms => new Promise(r => setTimeout(r, ms));
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'laufwerk-app-')), cli = path.join(home, 'claude.js');
-fs.writeFileSync(cli, 'process.stdin.resume();process.stdin.on("end",()=>console.log(JSON.stringify({result:"Antwort der KI"})));');
-fs.writeFileSync(path.join(home, 'einstellungen.env'), `LLM_API_STYLE=claude-cli\nCLAUDE_BIN=${cli}\n`); // present = no question at the first start
+const iso = d => new Date(Date.now() + d * 864e5).toLocaleDateString('sv'), DAY = iso(2);
+// fake Claude Code: signed in after `auth login`; as coach it creates, changes and deletes one workout
+fs.writeFileSync(cli, `const fs = require('fs'), flag = __dirname + '/angemeldet', a = process.argv.slice(2).join(' ');
+if (a === 'auth status') { const on = fs.existsSync(flag); console.log(JSON.stringify({ loggedIn: on })); process.exit(on ? 0 : 1); }
+if (a === 'auth login') { console.log('https://example.org/anmelden'); setTimeout(() => { fs.writeFileSync(flag, ''); process.exit(0); }, 2500); return; }
+let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {
+  const done = s.lastIndexOf('### Tool-Ergebnis') > s.lastIndexOf('### Athlet'), q = s.slice(s.lastIndexOf('### Athlet'));
+  const call = done ? null : /anlegen/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Lockerer Testlauf', dsl: 'RUN 50min 5:30-5:50', type: 'easy' }]
+    : /ändern/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Schwellenlauf', dsl: 'WU 15min Z2; 20min 4:10-4:20; CD 10min Z1', type: 'quality' }] : /löschen/.test(q) ? ['remove_workout', { date: '${DAY}' }] : null;
+  console.log(JSON.stringify({ result: 'Antwort der KI', structured_output: { text: call ? '' : 'Antwort der KI', tool_calls: call ? [{ name: call[0], input: call[1] }] : [] } }));
+});`);
+// fake Intervals.icu: one run yesterday, the first answer is a server error
+let glitch = true, calendar = [];
+const icu = http.createServer(async (req, res) => {
+  let b = ''; for await (const d of req) b += d;
+  const send = (j, s = 200) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+  if (req.headers.authorization !== 'Basic ' + Buffer.from('API_KEY:testkey12345').toString('base64')) return send({ error: 'Unauthorized' }, 401);
+  if (/activities/.test(req.url) && glitch) { glitch = false; return send({ error: 'down' }, 503); }
+  if (/activities/.test(req.url)) { const q = new URL(req.url, 'http://x').searchParams, d = iso(-1); return send(d >= q.get('oldest') && d <= q.get('newest') ? [{ id: 'i1', type: 'Run', start_date: d + 'T06:00:00Z', start_date_local: d + 'T07:00:00', name: 'Lauf aus Intervals', distance: 8000, moving_time: 2700, elapsed_time: 2700, average_heartrate: 145, max_heartrate: 160, source: 'GARMIN_CONNECT' }] : []); }
+  if (/wellness/.test(req.url)) return send([]);
+  if (/bulk-delete/.test(req.url)) { calendar = []; return send({ eventsDeleted: 1 }); }
+  if (req.method === 'POST') { calendar = JSON.parse(b); return send(calendar.map((e, i) => ({ ...e, id: i + 1 }))); }
+  if (/events/.test(req.url)) return send([]);
+  send({ id: 'i0', name: 'Test Läufer', sportSettings: [] });
+}).listen(0, '127.0.0.1');
+await new Promise(r => icu.on('listening', r));
+fs.writeFileSync(path.join(home, 'einstellungen.env'), `CLAUDE_BIN=${cli}\nINTERVALS_BASE_URL=http://127.0.0.1:${icu.address().port}\n`);
 let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
 
 async function open() {
@@ -24,23 +51,50 @@ async function open() {
   const until = async e => { for (let i = 0; i < 60; i++) { if (await ev(`return !!(${e})`).catch(() => false)) return true; await sleep(250); } return false; };
   return { cdp, ev, until, url: new URL(page.url).origin, close: async () => { ev('window.close()').catch(() => {}); await Promise.race([gone, sleep(10000).then(() => { p.kill(); throw new Error('App beendet sich nicht'); })]); } };
 }
+const shot = async (a, name) => { if (process.env.SCREENSHOT) fs.writeFileSync(path.join(process.env.SCREENSHOT, name + '.png'), Buffer.from((await a.cdp('Page.captureScreenshot')).result.data, 'base64')); };
+const now = n => `document.querySelector('#start .now .start-n')?.textContent === '${n}'`;
+const single = `(await (await fetch('/api/doc?path=data/users/local/einheiten')).json()).data`;
+const says = (a, text) => a.ev(`const i = document.querySelector('#c-input'); i.value = '${text}'; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-act=coach-send]').click()`);
 const post = (u, b) => `const r=await fetch('${u}',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(${JSON.stringify(b)})});return await r.json()`;
 try {
   let a = await open();
-  ok(await a.until(`document.querySelector('#coach #c-input') && /Trainingshistorie verbinden/.test(document.body.innerText)`), 'window shows Laufwerk without login');
-  ok((await a.ev(`return (await (await fetch('/api/me')).json()).ai.active`)) === true, 'AI is ready');
-  const r = await a.ev(post('/api/ai', { mode: 'coach', messages: [{ role: 'user', content: 'Hallo' }] })); ok(r.content?.[0]?.text === 'Antwort der KI', 'coach answers ' + JSON.stringify(r).slice(0, 200));
+  ok(await a.until(now(1)), 'empty start: step 1 of the start screen');
+  ok(await a.ev(`const w = [...document.querySelectorAll('.start-step')].map(x => Math.round(x.getBoundingClientRect().width)); return w.length === 3 && new Set(w).size === 1 && document.querySelectorAll('.later').length === 2 && document.querySelector('.shell').inert && document.querySelectorAll('#start .ki').length === 3`), 'three equal bars, 2 and 3 greyed out, Laufwerk itself covered');
+  await shot(a, '1-ki');
+  await a.ev(`window.opened = []; window.open = u => { opened.push(u); return null; }; document.querySelector('[data-style=claude-cli]').click()`);
+  ok(await a.until(`document.querySelector('#start [role=status] a[href="https://example.org/anmelden"]')`), 'sign-in runs, address of the page is offered'); await shot(a, '1-anmelden');
+  ok(await a.until(now(2)) && await a.ev(`return opened.join() === 'https://intervals.icu/signup' && (await (await fetch('/api/me')).json()).ai.active`), 'step 2 opens the registration of Intervals.icu'); await shot(a, '2-intervals');
+  await a.ev(`document.querySelector('#gmc-key').value = 'falsch12345'; document.querySelector('[data-act=gm-connect]').click()`);
+  ok(await a.until(`/Schlüssel/.test(document.querySelector('#start .now p[style]')?.textContent)`), 'wrong key is explained');
+  await a.ev(`document.querySelector('#gmc-key').value = 'testkey12345'; document.querySelector('[data-act=gm-connect]').click()`);
+  ok(await a.until(now(3)), 'step 3 asks for the profile');
+  await a.ev(`const f = document.querySelector('#q-name'); f.value = 'Alex'; f.dispatchEvent(new Event('change', { bubbles: true })); window.fieldKept = f`);
+  ok(await a.until(`(await (await fetch('/api/me')).json()).connections.quelleLastSync`), 'runs load in spite of a server error'); await sleep(1500); await shot(a, '3-profil');
+  ok(await a.ev(`return document.querySelector('#q-name') === fieldKept && fieldKept.value === 'Alex'`), 'typing is not interrupted by the loading');
+  await a.ev(`document.querySelector('[data-act=start-done]').click()`); await sleep(900); await shot(a, '4-uebergang');
+  ok(await a.until(`document.querySelector('#start').hidden && !document.querySelector('.shell').inert && document.querySelector('#coach #c-input')`), 'transition to Laufwerk'); await shot(a, '5-laufwerk');
+  // the coach without a training plan
+  await says(a, 'Bitte anlegen'); ok(await a.until(`${single}?.days?.some(d => d.date === '${DAY}' && d.title === 'Lockerer Testlauf')`), 'coach creates a workout without a plan');
+  await a.until(`document.querySelector('[data-act=coach-send]')`); await a.ev(`document.querySelector('[data-tab=kalender]').click()`); ok(await a.until(`/Lockerer Testlauf/.test(document.querySelector('#main').innerText)`), 'calendar shows it'); await shot(a, '6-kalender');
+  await a.ev(post('/api/quelle/plan', {})); ok(calendar[0]?.start_date_local === DAY + 'T00:00:00' && /Testlauf/.test(calendar[0].name), 'and it is sent to Intervals.icu');
+  await says(a, 'Bitte ändern'); ok(await a.until(`${single}?.days?.length === 1 && ${single}.days[0].title === 'Schwellenlauf'`), 'coach changes it');
+  await a.until(`document.querySelector('[data-act=coach-send]')`); await says(a, 'Bitte löschen'); ok(await a.until(`!(${single}?.days || []).length`), 'coach deletes it');
+  await a.until(`document.querySelector('[data-act=coach-send]')`); await a.ev(post('/api/quelle/plan', {})); ok(calendar.length === 0, 'and it disappears from Intervals.icu');
   // new best time from an imported run: adjust the date and save
   await a.ev(`const f = new FormData(); f.append('files', new File(['Activity Type,Date,Favorite,Title,Distance,Calories,Time,Avg HR,Max HR\\nRunning,2026-09-20 07:00:12,false,"Lauf",10.05,800,00:41:10,148,165\\n'], 'lauf.csv')); await fetch('/api/import', { method: 'POST', body: f })`);
   await a.cdp('Page.reload'); await a.until(`document.querySelector('[data-act=pb-edit]')`);
   await a.ev(`document.querySelector('[data-act=pb-edit]').click(); const d = document.querySelector('#pb-date'); window.pbBefore = d.value; d.value = '2026-09-19'; d.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-act=pb-save]').click()`);
   const saved = await a.until(`(await (await fetch('/api/doc?path=data/users/local/profile')).json()).data?.profile?.efforts?.some(e => e.date === '2026-09-19')`);
   ok(saved && await a.ev(`return window.pbBefore === '2026-09-20' && !document.querySelector('[data-act=pb-edit]')`), 'best time saved with the changed date');
-  if (process.env.SCREENSHOT) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from((await a.cdp('Page.captureScreenshot')).result.data, 'base64'));
+  // the AI can be changed later in the settings
+  await a.ev(`document.querySelector('[data-tab=daten]').click()`); ok(await a.until(`document.querySelectorAll('#main .ki').length === 3 && document.querySelector('#main .ki[data-style=claude-cli]').ariaPressed === 'true'`), 'settings show the AI');
+  await a.ev(`document.querySelector('#main .ki').scrollIntoView({ block: 'center' })`); await shot(a, '7-einstellungen');
+  await a.ev(`document.querySelector('#main [data-act=ki-none]').click()`); ok(await a.until(`document.querySelector('#c-input').disabled`), 'without AI the chat is off');
+  await a.ev(`document.querySelector('#main [data-style=claude-cli]').click()`); ok(await a.until(`!document.querySelector('#c-input').disabled`), 'AI added in the settings');
   await a.close(); await sleep(500);
   ok(await fetch(a.url).then(() => false, () => true), 'closing the window ends the server');
   ok(fs.existsSync(path.join(home, 'daten/users/local')), 'data is stored in the app folder');
-  a = await open(); ok(await a.until(`document.querySelector('#coach #c-input')`), 'opens again after a restart'); await a.close();
+  a = await open(); ok(await a.until(`document.querySelector('#start').hidden && document.querySelector('#coach #c-input')`), 'restart goes straight to Laufwerk'); await a.close();
 } catch (e) { console.log(e); bad++; }
 await sleep(500); try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* files still open on Windows */ }
 console.log('failed:', bad); process.exit(bad ? 1 : 0);

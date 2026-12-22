@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { currentUser } from '@/lib/store';
 import { llmConfig, llmReady } from '@/lib/llm';
+import { chosenAi } from '@/lib/ki';
 import { intervalsLocalStatus } from '@/lib/intervals';
 import { withUser } from '@/lib/user';
 
@@ -10,7 +11,7 @@ async function handleGET() {
     uid: currentUser(),
     connections: { quelle: q.connected, quelleName: q.name, quelleAthlete: q.athlete, quelleLastSync: q.lastSync, quelleLastUpload: q.lastUpload },
     ai: {
-      active: llmReady(), style: c.style, model: c.model, host: c.base.replace(/^https?:\/\//, '').split('/')[0]
+      active: llmReady(), chosen: chosenAi() != null, style: c.style, model: c.model, host: c.base.replace(/^https?:\/\//, '').split('/')[0]
     }
   });
 }

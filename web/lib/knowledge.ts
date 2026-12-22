@@ -5,6 +5,7 @@
  *   Historie.md              langfristig: Umfang je Monat/Jahr, Verlauf CTL/VO₂max, Wettkämpfe, Pläne, Pausen
  *   Wettkämpfe/<Datum> <Distanz>.md   je Wettkampf
  *   Plan.md, Vorlage.md (Text)        nächste 14 Tage, Soll/Ist, Vorlagenwochen ab jetzt
+ *   Einzelne Einheiten.md (Text)      dasselbe ohne Plan, aus den einzeln angelegten Einheiten
  *   Training/Wochen/YYYY-Www.md       jede Trainingswoche mit Kennzahlen im Frontmatter
  */
 import fs from 'fs';
@@ -42,7 +43,7 @@ export function rebuildKnowledge() {
   loadActivities().forEach(a => acts.push(a));
   acts.sort((a, b) => (a.start || a.date) < (b.start || b.date) ? -1 : 1);
   const profile = getDoc('profile')?.profile ?? {};
-  const plan = getDoc('plan')?.plan ?? null;
+  const plan = getDoc('plan')?.plan ?? null, single: any[] = getDoc('einheiten')?.days ?? [];
   const checkins: any[] = getDoc('checkins')?.items ?? [];
   const today = E.isoDate(new Date());
   const garmin = getDoc('garmin');
@@ -106,15 +107,15 @@ export function rebuildKnowledge() {
   hi += '## Wochenumfang 16 Wochen\n\n' + st.weekly.map((w: any) => `- ${w.week}: ${f1(w.km, 1)} km, ${w.runs} Läufe, längster ${f1(w.longest, 1)} km`).join('\n') + '\n';
   // plan.md
   let pl = '';
-  if (plan) {
-    pl += `## Ziel\n\n- ${plan.goal.name}: ${E.distLabel(plan.goal.distance)} am ${plan.goal.raceDate}${plan.goal.targetTime ? `, Zielzeit ${E.fmtTime(plan.goal.targetTime)}` : ''}\n- Renntempo: ${E.fmtPace(plan.rpPace)}/km\n- Phasen: ${plan.skeleton.phases.map((p: any) => `${p.name} ${p.weeks} Wo.`).join(', ')}\n\n`;
-    const all = plan.weeks.flatMap((w: any) => w.days.map((d: any) => ({ ...d, phase: w.phaseLabel, week: w.index })));
+  if (plan) pl += `## Ziel\n\n- ${plan.goal.name}: ${E.distLabel(plan.goal.distance)} am ${plan.goal.raceDate}${plan.goal.targetTime ? `, Zielzeit ${E.fmtTime(plan.goal.targetTime)}` : ''}\n- Renntempo: ${E.fmtPace(plan.rpPace)}/km\n- Phasen: ${plan.skeleton.phases.map((p: any) => `${p.name} ${p.weeks} Wo.`).join(', ')}\n\n`;
+  if (plan || single.length) {
+    const all = (plan?.weeks || []).flatMap((w: any) => w.days.map((d: any) => ({ ...d, where: `Woche ${w.index}, ${w.phaseLabel}` }))).concat(single.map(d => ({ ...d, where: 'einzelne Einheit' }))).sort((a: any, b: any) => a.date < b.date ? -1 : 1);
     const next = all.filter((d: any) => d.date >= today && d.date <= E.isoDate(E.addDays(today, 14)));
-    pl += '## Nächste 14 Tage\n\n' + (next.length ? next.map((d: any) => `- ${d.date} (${DOW[d.dow]}, Woche ${d.week}, ${d.phase}): **${d.title}** – ${E.describeWorkout(d.dsl, z, plan.rpPace).join('; ')} (≈${d.estKm} km, ${d.estMin} min)`).join('\n') : 'Keine Einheiten.') + '\n\n';
+    pl += '## Nächste 14 Tage\n\n' + (next.length ? next.map((d: any) => `- ${d.date} (${DOW[d.dow]}, ${d.where}): **${d.title}** – ${E.describeWorkout(d.dsl, z, plan?.rpPace).join('; ')} (≈${d.estKm} km, ${d.estMin} min)`).join('\n') : 'Keine Einheiten.') + '\n\n';
     const thisMon = E.isoDate(E.mondayOf(today)), lastMon = E.isoDate(E.addDays(thisMon, -7));
     pl += '## Soll/Ist Vorwoche und laufende Woche\n\n';
     for (const mon of [lastMon, thisMon]) {
-      if (mon < plan.weeks[0]?.start) continue;
+      if (!(plan && mon >= plan.weeks[0]?.start) && !single.some(d => d.date >= mon && d.date < E.isoDate(E.addDays(mon, 7)))) continue;
       let soll = 0, ist = 0; const rows: string[] = [];
       for (let i = 0; i < 7; i++) {
         const date = E.isoDate(E.addDays(mon, i)); if (date > today) break;
@@ -202,6 +203,7 @@ export function rebuildKnowledge() {
     km_7_tage: Math.round((m.km7 ?? 0) * 10) / 10, km_woche_4wo: Math.round((m.kmWeekAvg4 ?? 0) * 10) / 10, km_woche_12wo: Math.round((m.kmWeekAvg12 ?? 0) * 10) / 10 }, bel + '\n' + ci + '\nSiehe [[Leistung]] · [[Historie]]\n');
   writeNote(vaultPath('Historie.md'), { erzeugt: true, stand: today }, hi + 'Siehe [[Leistung]] · [[Belastung]]\n');
   if (plan && readNote(vaultPath('Plan.md'))) writeBody(vaultPath('Plan.md'), planBody(plan) + '\n' + pl);
+  if (single.length && readNote(vaultPath('Einzelne Einheiten.md'))) writeBody(vaultPath('Einzelne Einheiten.md'), '# Einzelne Einheiten\n\n' + (plan ? 'Siehe [[Plan]].\n' : pl));
   if (vorlage && readNote(vaultPath('Vorlage.md'))) writeBody(vaultPath('Vorlage.md'), vorlageBody(vorlage) + (vo ? '\n' + vo : ''));
   fs.rmSync(dataPath('knowledge'), { recursive: true, force: true }); // old location
   return { weeks: Object.keys(byWeek).length };

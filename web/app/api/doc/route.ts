@@ -11,7 +11,7 @@ function resolve(req: NextRequest) {
 const bad = () => NextResponse.json({ error: 'Ungültiger Pfad' }, { status: 400 });
 
 async function afterChange(name: string) {
-  if (['profile', 'plan', 'checkins', 'vorlage'].includes(name)) rebuildKnowledge();
+  if (['profile', 'plan', 'einheiten', 'checkins', 'vorlage'].includes(name)) rebuildKnowledge();
 }
 
 async function handleGET(req: NextRequest) {

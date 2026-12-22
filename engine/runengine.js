@@ -1013,14 +1013,24 @@
   function mergeActivities(existing, incoming) {
     const byDate = {};
     existing.forEach(a => { (byDate[a.date] = byDate[a.date] || []).push(a); });
-    let added = 0;
+    let added = 0, updated = 0;
     const out = existing.slice();
+    // the same entry of the same source again: values corrected there (name, race, distance …) replace the stored ones
+    const byStart = new Map(existing.filter(a => a.start && a.source === 'intervals').map(a => [a.start, a]));
+    const FIELDS = ['date', 'sport', 'distance', 'duration', 'hr', 'maxHr', 'race', 'name'];
+    const plain = (k, v) => k === 'distance' || k === 'duration' ? Math.round(v || 0) : k === 'race' ? !!v : v;
     incoming.forEach(a => {
+      const same = a.source === 'intervals' && a.duration > 0 && byStart.get(a.start);
+      if (same) {
+        const diff = FIELDS.filter(k => a[k] != null && a[k] !== '' && plain(k, a[k]) !== plain(k, same[k]));
+        diff.forEach(k => { same[k] = a[k]; }); if (diff.length) updated++;
+        return;
+      }
       const day = byDate[a.date] = byDate[a.date] || [];
       if (a.duration > 0 && !day.some(b => sameActivity(a, b))) { day.push(a); out.push(a); added++; }
     });
     out.sort((a, b) => (a.start || a.date) < (b.start || b.date) ? -1 : 1);
-    return { activities: out, added };
+    return { activities: out, added, updated };
   }
 
   /** Best efforts for CS fitting from activity summaries (whole-activity only) */

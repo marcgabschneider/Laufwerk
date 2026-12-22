@@ -13,7 +13,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import E, { Activity } from './engine';
 import { getDoc, setDoc, readJson, writeJson, removeFile, currentUser, dataPath } from './store';
-import { loadActivities, mergeAndStore } from './activities';
+import { loadActivities, mergeActivitiesAndStore } from './activities';
 
 const BASE = process.env.INTERVALS_BASE_URL || 'https://intervals.icu/api/v1';
 // Cloudflare vor Intervals.icu weist Anfragen ohne Browser-Kennung teils ab
@@ -43,28 +43,44 @@ function slot(): Promise<void> {
 }
 const scrub = (s: string, key: string) => (key ? s.split(key).join('***') : s);
 
-/** Eine Anfrage an die API; `{id}` im Pfad wird durch die Athleten-ID ersetzt */
+/** Pausen vor dem 2., 3. und 4. Versuch beim Lesen (ms); Tests setzen sie auf 0 */
+export const retry = { waits: [1000, 3000, 8000] };
+/** Eine Anfrage an die API; `{id}` im Pfad wird durch die Athleten-ID ersetzt. Lesen wird bei Aussetzern wiederholt, Schreiben nie. */
 export async function icu(c: Cred, method: string, rel: string, body?: unknown, timeoutMs = 30_000): Promise<any> {
+  for (let n = 0; ; n++) {
+    try { return await request(c, method, rel, body, timeoutMs); }
+    catch (e: any) {
+      if (method !== 'GET' || !e.retryable || n >= retry.waits.length || e.waitMs > 30_000) throw e;
+      await new Promise(r => setTimeout(r, Math.max(retry.waits[n], e.waitMs)));
+    }
+  }
+}
+class Glitch extends IntervalsError { retryable = true; constructor(msg: string, status = 502, public waitMs = 0) { super(msg, status); } }
+
+async function request(c: Cred, method: string, rel: string, body: unknown, timeoutMs: number): Promise<any> {
   await slot();
   const url = BASE + rel.replace('{id}', encodeURIComponent(c.athleteId));
-  let res: Response;
+  let res: Response, text: string;
   try {
     res = await fetch(url, {
       method, signal: AbortSignal.timeout(timeoutMs),
       headers: { authorization: 'Basic ' + Buffer.from('API_KEY:' + c.key).toString('base64'), 'user-agent': UA, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body)
     });
+    text = await res.text(); // the connection can also break here
   } catch (e: any) {
-    throw new IntervalsError(scrub(`Intervals.icu nicht erreichbar (${e?.name === 'TimeoutError' ? 'Zeitüberschreitung' : e?.message || e})`, c.key), 502);
+    throw new Glitch(scrub(`Intervals.icu nicht erreichbar (${e?.name === 'TimeoutError' ? 'Zeitüberschreitung' : e?.message || e})`, c.key));
   }
+  // Cloudflare vor Intervals.icu weist manchmal mit einer HTML-Seite ab; mit dem Schlüssel hat das nichts zu tun
+  if (res.status === 403 && /^\s*</.test(text)) throw new Glitch('Intervals.icu weist die Anfrage gerade ab, bitte später erneut versuchen');
   if (res.status === 401 || res.status === 403) throw new IntervalsError('Intervals.icu lehnt den Zugang ab: Athleten-ID und API-Schlüssel prüfen', 401);
   if (res.status === 429) {
     const wait = Number(res.headers.get('retry-after')) || 60;
-    throw new IntervalsError(`Intervals.icu begrenzt gerade die Anfragen, bitte in ${wait} s erneut versuchen`, 429);
+    throw new Glitch(`Intervals.icu begrenzt gerade die Anfragen, bitte in ${wait} s erneut versuchen`, 429, wait * 1000);
   }
-  const text = await res.text();
+  if (res.status >= 500) throw new Glitch(scrub(`Intervals.icu-Fehler ${res.status}: ${text.slice(0, 200)}`, c.key));
   if (!res.ok) throw new IntervalsError(scrub(`Intervals.icu-Fehler ${res.status}: ${text.slice(0, 200)}`, c.key), 502);
-  try { return text ? JSON.parse(text) : null; } catch { throw new IntervalsError('Unerwartete Antwort von Intervals.icu', 502); }
+  try { return text ? JSON.parse(text) : null; } catch { throw new Glitch('Unerwartete Antwort von Intervals.icu'); }
 }
 
 // ---------------------------------------------------------------- verbinden
@@ -139,26 +155,28 @@ export async function fetchMetrics(c: Cred) {
   return m;
 }
 
-/** Aktivitäten und Leistungswerte holen. Jedes Zeitfenster wird sofort gespeichert, ein Abbruch verliert nichts. */
+/**
+ * Aktivitäten und Leistungswerte holen, jedes Mal den ganzen Verlauf (ein Aufruf je Jahr, zusammen wenige Sekunden): Uhren liefern
+ * alte Läufe oft erst Stunden nach dem Verbinden nach, und in Intervals.icu Korrigiertes soll ankommen.
+ * Was vor einem Fehler ankam, wird behalten.
+ */
 export async function intervalsDownload() {
-  const c = need();
-  const s = state();
-  const from = s.lastSync ? ymd(new Date(+new Date(s.lastSync) - 2 * 86400_000)) : FIRST_SYNC_FROM;
-  let added = 0, total = 0, syncError: string | null = null;
-  for (const w of windows(from)) {
+  const c = need(), got: Activity[] = [], errors: string[] = [];
+  let hidden = 0; // Einträge ohne Werte: Strava-Aktivitäten gibt Intervals.icu nicht weiter
+  for (const w of windows(FIRST_SYNC_FROM)) {
     try {
       const list = await icu(c, 'GET', `/athlete/{id}/activities?oldest=${w.oldest}&newest=${w.newest}&fields=${LIST_FIELDS}`, undefined, 60_000);
-      const acts = (Array.isArray(list) ? list : []).map(mapIntervalsActivity).filter(Boolean) as Activity[];
-      total += acts.length;
-      if (acts.length) added += mergeAndStore(acts);
-    } catch (e: any) { syncError = e.message; break; }
+      if (!Array.isArray(list)) throw new IntervalsError('Unerwartete Antwort von Intervals.icu', 502);
+      for (const x of list) { const a = mapIntervalsActivity(x); if (a) got.push(a); else hidden++; }
+    } catch (e: any) { errors.push(e.message); if (errors.length > 1 || e.status === 401) break; } // ein einzelnes gestörtes Jahr hält die anderen nicht auf
   }
+  if (errors.length && !got.length) throw new IntervalsError(errors[0], 502);
   let metricsError: string | null = null;
   try { setDoc('garmin', await fetchMetrics(c)); } // Dokument „garmin“ = Leistungswerte der Uhr (Notiz Leistung.md)
   catch (e: any) { metricsError = e.message; } // letzte Werte bleiben
-  if (syncError && !added) throw new IntervalsError(syncError, 502);
-  if (!syncError) saveState({ ...state(), lastSync: new Date().toISOString() });
-  return { added, total, metricsError, syncError };
+  const { added, updated } = mergeActivitiesAndStore(got); // nach den Leistungswerten: die Notizen rechnen damit
+  if (!errors.length) saveState({ ...state(), lastSync: new Date().toISOString() });
+  return { added, updated, total: got.length, hidden, metricsError, syncError: errors[0] ?? null };
 }
 
 // ---------------------------------------------------------------- Details einer Aktivität
@@ -207,7 +225,7 @@ export async function intervalsActivityDetail(startIso: string) {
     .sort((x: any, y: any) => Math.abs(+new Date(x.start_date) - t) - Math.abs(+new Date(y.start_date) - t))[0];
   if (!hit) throw new IntervalsError('Aktivität bei Intervals.icu nicht gefunden', 404);
   const aid = encodeURIComponent(hit.id);
-  const [a, streams] = await Promise.all([icu(c, 'GET', `/activity/${aid}?intervals=true`), icu(c, 'GET', `/activity/${aid}/streams`)]);
+  const [a, streams] = await Promise.all([icu(c, 'GET', `/activity/${aid}?intervals=true`), icu(c, 'GET', `/activity/${aid}/streams`).catch(() => [])]); // von Hand eingetragene Läufe haben keine Kurven
   const run = /run/i.test(a?.type || '');
   const cadFactor = run ? 2 : 1; // Lauf-Kadenz liefert die Quelle je Bein, angezeigt werden Schritte pro Minute
   const st: Record<string, any[]> = {};
@@ -266,13 +284,13 @@ function planDaysAhead() {
   const planDoc = getDoc('plan');
   const today = E.isoDate(new Date());
   const until = E.isoDate(E.addDays(today, UPLOAD_DAYS - 1));
-  const days: any[] = planDoc?.plan ? planDoc.plan.weeks.flatMap((w: any) => w.days).filter((d: any) => d.date >= today && d.date <= until && d.dsl) : [];
+  const days: any[] = [...(planDoc?.plan?.weeks || []).flatMap((w: any) => w.days), ...(getDoc('einheiten')?.days || [])].filter((d: any) => d.date >= today && d.date <= until && d.dsl);
   return { planDoc, today, until, days };
 }
 
 /** Was ein Senden anlegen, ersetzen oder entfernen würde, ohne Intervals.icu anzufassen */
 export function intervalsUploadPreview() {
-  const { planDoc, today, until, days } = planDaysAhead(); // ohne Plan: keine Tage, gesendete werden entfernt
+  const { planDoc, today, until, days } = planDaysAhead(); // nichts geplant: gesendete werden entfernt
   const zones = days.length ? E.computeState(loadActivities(), getDoc('profile')?.profile ?? {}, today, getDoc('garmin')).zones : null;
   const rp = planDoc?.plan?.rpPace ?? null;
   const prev = state().uploaded || {};

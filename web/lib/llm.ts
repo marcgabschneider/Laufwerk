@@ -2,8 +2,9 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { chosenAi, command, toolPath } from './ki';
 /*
- * KI-Anbindung im Hintergrund (Server). API-Formate und Kommandozeilen:
+ * KI-Anbindung im Hintergrund (Server). In der App gewählt (siehe ki.ts) oder über LLM_API_STYLE in der .env:
  *  - LLM_API_STYLE=openai     Chat Completions  (OpenAI, Claude über https://api.anthropic.com/v1/,
  *                             Gemini/OpenRouter/Ollama/LM Studio/vLLM mit OpenAI-kompatiblem Endpunkt)
  *  - LLM_API_STYLE=anthropic  Claude Messages API (https://api.anthropic.com/v1)
@@ -11,6 +12,10 @@ import path from 'path';
  *                             kein API-Schlüssel nötig. LLM_MODEL = Alias (sonnet, opus, haiku), CLAUDE_BIN optional.
  *  - LLM_API_STYLE=codex-cli  Codex-Kommandozeile (`codex exec`) mit dem angemeldeten ChatGPT-Abo, kein API-Schlüssel nötig.
  *                             LLM_MODEL leer = Empfehlung von Codex, CODEX_BIN optional.
+ *  - LLM_API_STYLE=gemini-cli Antigravity-Kommandozeile von Google (`agy`) mit dem angemeldeten Google-Konto, kein API-Schlüssel nötig.
+ *                             LLM_MODEL leer = Empfehlung von Google, AGY_BIN optional.
+ *  - LLM_API_STYLE=gemini-cli Antigravity-Kommandozeile (`agy`) mit dem angemeldeten Google-Konto, kein API-Schlüssel nötig.
+ *                             LLM_MODEL leer = Empfehlung von Google, AGY_BIN optional.
  * Intern wird das Anthropic-Blockformat (text / tool_use / tool_result) verwendet.
  */
 export type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: any } | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean };
@@ -21,34 +26,27 @@ export type ChatRes = { content: Block[]; stop_reason: 'end_turn' | 'tool_use' |
 
 export class LlmError extends Error { constructor(msg: string, public status = 502) { super(msg); } }
 
-const CLAUDE_BIN = process.env.CLAUDE_BIN || path.join(os.homedir(), '.local/bin/claude');
-/** CODEX_BIN, otherwise the first `codex` on the PATH; npm on Windows only installs a .cmd, there the script behind it is used */
-function codexBin(): string {
-  if (process.env.CODEX_BIN) return process.env.CODEX_BIN;
-  const names = process.platform === 'win32' ? ['codex.exe', 'node_modules/@openai/codex/bin/codex.js'] : ['codex'];
-  for (const d of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) for (const n of names) { const f = path.join(d, n); if (fs.existsSync(f)) return f; }
-  return '';
-}
-
 export function llmConfig() {
-  const raw = (process.env.LLM_API_STYLE || 'openai').toLowerCase();
-  const style = raw === 'anthropic' ? 'anthropic' : raw === 'claude-cli' ? 'claude-cli' : raw === 'codex-cli' ? 'codex-cli' : 'openai';
-  if (style === 'claude-cli' || style === 'codex-cli') return { style, base: style, key: '', model: process.env.LLM_MODEL || (style === 'claude-cli' ? 'sonnet' : ''), quickModel: process.env.LLM_MODEL_QUICK || '', jsonMode: false, embedBase: '', embedKey: '', embedModel: '' } as const;
-  const base = (process.env.LLM_BASE_URL || (style === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1')).replace(/\/+$/, '');
+  const fromEnv = (process.env.LLM_API_STYLE || 'openai').toLowerCase(), raw = chosenAi() ?? fromEnv;
+  // model, address and key of the .env belong to the AI chosen there; „keine“ ends up without any of them
+  const env = raw === fromEnv ? process.env : {} as NodeJS.ProcessEnv;
+  if (raw === 'claude-cli' || raw === 'codex-cli' || raw === 'gemini-cli') return { style: raw, base: raw, key: '', model: env.LLM_MODEL || (raw === 'claude-cli' ? 'sonnet' : ''), quickModel: env.LLM_MODEL_QUICK || '', jsonMode: false, embedBase: '', embedKey: '', embedModel: '' } as const;
+  const style = raw === 'anthropic' ? 'anthropic' : 'openai';
+  const base = (env.LLM_BASE_URL || (style === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1')).replace(/\/+$/, '');
   return {
     style, base,
-    key: process.env.LLM_API_KEY || '',
-    model: process.env.LLM_MODEL || '',
-    quickModel: process.env.LLM_MODEL_QUICK || '',
+    key: env.LLM_API_KEY || '',
+    model: env.LLM_MODEL || '',
+    quickModel: env.LLM_MODEL_QUICK || '',
     jsonMode: process.env.LLM_JSON_MODE ? process.env.LLM_JSON_MODE === '1' : /api\.openai\.com/.test(base),
     embedBase: (process.env.EMBEDDING_BASE_URL || (style === 'openai' ? base : '')).replace(/\/+$/, ''),
     embedKey: process.env.EMBEDDING_API_KEY || process.env.LLM_API_KEY || '',
     embedModel: process.env.EMBEDDING_MODEL || ''
   } as const;
 }
-export const llmReady = () => { const c = llmConfig(); if (c.style === 'claude-cli') return fs.existsSync(CLAUDE_BIN); if (c.style === 'codex-cli') return fs.existsSync(codexBin()); return !!(c.model && (c.key || /localhost|127\.0\.0\.1/.test(c.base))); };
+export const llmReady = () => { const c = llmConfig(); if (c.style === 'claude-cli' || c.style === 'codex-cli' || c.style === 'gemini-cli') return !!toolPath(c.style); return !!(c.model && (c.key || /localhost|127\.0\.0\.1/.test(c.base))); };
 
-/** Provider has built-in web search: Claude and ChatGPT (Abo/API), Gemini; not local or other OpenAI-compatible endpoints */
+/** Provider has built-in web search: Claude, ChatGPT and Gemini (account or API); not local or other OpenAI-compatible endpoints */
 export const webSupported = () => { const c = llmConfig(); return c.style !== 'openai' || /api\.openai\.com|generativelanguage\.googleapis\.com/.test(c.base); };
 
 const blocks = (c: string | Block[]): Block[] => typeof c === 'string' ? [{ type: 'text', text: c }] : c;
@@ -133,7 +131,7 @@ async function chatWeb(c: ReturnType<typeof llmConfig>, model: string, req: Chat
 }
 const parseInput = (s: unknown) => { try { return JSON.parse(String(s || '{}')); } catch { return {}; } };
 
-// ---------------------------------------------------------------- Kommandozeilen: Claude Code und Codex
+// ---------------------------------------------------------------- Kommandozeilen: Claude Code, Codex und Antigravity
 const TOOL_SCHEMA = JSON.stringify({ type: 'object', properties: { text: { type: 'string' }, tool_calls: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, input: { type: 'object' } }, required: ['name', 'input'] } } }, required: ['text', 'tool_calls'] });
 
 function transcript(messages: Msg[]) {
@@ -148,17 +146,16 @@ function transcript(messages: Msg[]) {
   return out.join('\n\n');
 }
 
-/** Runs a command line tool in its own empty folder, so it sees no project files. files = extra input files; args get the folder */
-function runCli(name: string, bin: string, args: (dir: string) => string[], stdin: string, timeoutMs: number, files: Record<string, string> = {}): Promise<{ out: string; err: string }> {
+/** Runs a command line tool in its own empty folder, so it sees no project files. files = extra input files; args get the folder; stopOn = message on stderr after which waiting is pointless */
+function runCli(name: string, bin: string, args: (dir: string) => string[], stdin: string, timeoutMs: number, files: Record<string, string> = {}, stopOn?: RegExp): Promise<{ out: string; err: string }> {
   return new Promise((resolve, reject) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'laufwerk-coach-'));
     for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(cwd, f), text);
     const done = () => { clearTimeout(timer); fs.rm(cwd, { recursive: true, force: true }, () => {}); };
-    // eine .js-Datei (z. B. cli.js der Claude-CLI unter Windows) läuft mit Node
-    const js = /\.m?js$/.test(bin), p = spawn(js ? process.execPath : bin, [...(js ? [bin] : []), ...args(cwd)], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const c = command(bin, args(cwd)), p = spawn(c.bin, c.args, { cwd, env: c.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
     const timer = setTimeout(() => { p.kill('SIGTERM'); reject(new LlmError(`${name} hat nicht rechtzeitig geantwortet`, 504)); }, timeoutMs);
-    p.stdout.setEncoding('utf8').on('data', d => { out += d; }); p.stderr.setEncoding('utf8').on('data', d => { err += d; });
+    p.stdout.setEncoding('utf8').on('data', d => { out += d; }); p.stderr.setEncoding('utf8').on('data', d => { err += d; if (stopOn?.test(err)) p.kill(); });
     p.on('error', e => { done(); reject(new LlmError(`${name}-CLI nicht startbar (${bin}): ${e.message}`, 400)); });
     p.on('close', () => { done(); resolve({ out, err }); });
     p.stdin.on('error', () => {}); // the tool ended before reading everything; its own message follows
@@ -168,9 +165,9 @@ function runCli(name: string, bin: string, args: (dir: string) => string[], stdi
 const cliError = (msg: string) => new LlmError(msg.slice(0, 300), /limit/i.test(msg) ? 429 : /log(ged)? ?in|auth/i.test(msg) ? 401 : 502);
 
 /** The app functions as text: both command line tools return calls in their structured answer */
-function appFunctions(tools: Tool[], inputAs = 'nach Schema') {
+function appFunctions(tools: Tool[], inputAs = 'nach Schema', via = '') {
   return '\n\nAPP-FUNKTIONEN\nDie folgenden Funktionen führt Laufwerk für dich aus. Sie sind keine Tools, die du direkt aufrufen kannst: Ein direkter Aufruf (zum Beispiel get_workouts als Tool) schlägt immer fehl. Der einzige Weg ist deine strukturierte Antwort'
-    + (inputAs === 'nach Schema' ? ' (StructuredOutput)' : '') + `: Trage dort in "tool_calls" name und input ${inputAs} ein und beende damit die Runde. Die Funktionen sind verfügbar; die Ergebnisse bekommst du in der nächsten Runde als „Tool-Ergebnis“. Sage nie, eine dieser Funktionen sei nicht verfügbar, sondern trage sie in "tool_calls" ein. Solange du Funktionen einträgst, bleibt "text" leer: Du kennst das Ergebnis noch nicht, also melde auch noch nichts als erledigt. Brauchst du keine mehr, lass "tool_calls" leer und schreibe deine Antwort an den Athleten in "text".\n`
+    + via + `: Trage dort in "tool_calls" name und input ${inputAs} ein und beende damit die Runde. Die Funktionen sind verfügbar; die Ergebnisse bekommst du in der nächsten Runde als „Tool-Ergebnis“. Sage nie, eine dieser Funktionen sei nicht verfügbar, sondern trage sie in "tool_calls" ein. Solange du Funktionen einträgst, bleibt "text" leer: Du kennst das Ergebnis noch nicht, also melde auch noch nichts als erledigt. Brauchst du keine mehr, lass "tool_calls" leer und schreibe deine Antwort an den Athleten in "text".\n`
     + tools.map(t => `- ${t.name}: ${t.description}\n  Schema: ${JSON.stringify(t.input_schema)}`).join('\n');
 }
 function cliAnswer(so: any): ChatRes {
@@ -185,11 +182,11 @@ const cliTimeout = (req: ChatReq) => req.json ? 600_000 : 240_000;
 async function chatClaudeCli(model: string, req: ChatReq): Promise<ChatRes> {
   const tools = req.tools || [];
   // these are functions of the app, not tools of the CLI: a direct call ends in "No such tool available" and the coach gives up
-  const system = req.system + (tools.length ? appFunctions(tools) : '');
+  const system = req.system + (tools.length ? appFunctions(tools, 'nach Schema', ' (StructuredOutput)') : '');
   const args = ['-p', '--output-format', 'json', '--model', model, '--tools', req.web ? 'WebSearch,WebFetch' : '', ...(req.web ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--system-prompt', system,
     '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands'];
   if (tools.length) args.push('--json-schema', TOOL_SCHEMA);
-  const { out, err } = await runCli('Claude', CLAUDE_BIN, () => args, cliInput(req), cliTimeout(req));
+  const { out, err } = await runCli('Claude', toolPath('claude-cli'), () => args, cliInput(req), cliTimeout(req));
   let j: any; try { j = JSON.parse(out); } catch { throw new LlmError((err.trim() || out.trim() || 'Keine Antwort von Claude').slice(0, 300)); }
   if (j.is_error) throw cliError(String(j.result || j.subtype || 'Claude-Fehler'));
   if (!tools.length) return { content: [{ type: 'text', text: String(j.result || '') }], stop_reason: 'end_turn' };
@@ -197,7 +194,7 @@ async function chatClaudeCli(model: string, req: ChatReq): Promise<ChatRes> {
 }
 
 // OpenAI only accepts closed schemas, so the input of a function travels as JSON text
-const CODEX_SCHEMA = JSON.stringify({ type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, tool_calls: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { name: { type: 'string' }, input: { type: 'string' } }, required: ['name', 'input'] } } }, required: ['text', 'tool_calls'] });
+const STRICT_SCHEMA = JSON.stringify({ type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, tool_calls: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { name: { type: 'string' }, input: { type: 'string' } }, required: ['name', 'input'] } } }, required: ['text', 'tool_calls'] });
 // Codex is a coding agent: without these switches the model could run commands and read any file on this computer.
 // An unknown name makes Codex stop with an error, so a version without a switch never runs unprotected.
 const CODEX_OFF = ['shell_tool', 'view_image', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'hooks', 'tool_suggest', 'goals', 'sleep_tool'];
@@ -208,13 +205,13 @@ async function chatCodexCli(model: string, req: ChatReq): Promise<ChatRes> {
     ...(model ? ['--model', model] : []), ...(tools.length ? ['--output-schema', path.join(dir, 'schema.json')] : []),
     ...[`model_instructions_file=${JSON.stringify(path.join(dir, 'system.md'))}`, `web_search="${req.web ? 'live' : 'disabled'}"`, 'approval_policy="never"',
       'skills.include_instructions=false', 'include_environment_context=false', 'include_permissions_instructions=false'].flatMap(c => ['-c', c]), '-'];
-  const { out, err } = await runCli('Codex', codexBin(), args, cliInput(req), cliTimeout(req),
-    { 'system.md': req.system + (tools.length ? appFunctions(tools, 'als JSON-Text nach Schema') : ''), 'schema.json': CODEX_SCHEMA });
+  const { out, err } = await runCli('Codex', toolPath('codex-cli'), args, cliInput(req), cliTimeout(req),
+    { 'system.md': req.system + (tools.length ? appFunctions(tools, 'als JSON-Text nach Schema') : ''), 'schema.json': STRICT_SCHEMA });
   const events = out.split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
   const text = events.filter(e => e.type === 'item.completed' && e.item?.type === 'agent_message').pop()?.item.text;
   if (text == null || !events.some(e => e.type === 'turn.completed')) {
     const msg = events.filter(e => e.type === 'turn.failed' || e.type === 'error').map(e => e.error?.message || e.message).pop() || (err.match(/^error: .*/im) || [err.trim()])[0] || 'Keine Antwort von Codex';
-    if (/not logged in/i.test(msg)) throw new LlmError('Codex ist nicht angemeldet: im Terminal „codex login“ ausführen und mit ChatGPT anmelden', 401);
+    if (/not logged in/i.test(msg)) throw new LlmError('ChatGPT ist nicht angemeldet: unter Einstellungen → KI neu verbinden', 401);
     if (/unknown feature flag|unknown configuration|unexpected argument/i.test(msg)) throw new LlmError('Diese Codex-Version passt nicht zu Laufwerk, bitte Codex aktualisieren (' + msg.slice(0, 120) + ')', 400);
     throw cliError(msg);
   }
@@ -222,12 +219,36 @@ async function chatCodexCli(model: string, req: ChatReq): Promise<ChatRes> {
   try { return cliAnswer(JSON.parse(text)); } catch { return cliAnswer({ text }); }
 }
 
+// Antigravity is a coding agent too and would read any file on this computer. It has no switch for its tools, but deny rules
+// win over every other setting; web search needs none of these permissions
+const AGY_DENY = ['read_file(*)', 'write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)'];
+const AGY_MAX_BYTES = 185_000; // measured with 1.6.2: longer messages are cut off without a word
+
+async function chatGeminiCli(model: string, req: ChatReq): Promise<ChatRes> {
+  const tools = req.tools || [], bin = toolPath('gemini-cli');
+  const args = (dir: string) => ['--input-format', 'stream-json', '--output-format', 'stream-json', '--no-server', '--disable-slash-commands', '--settings', path.join(dir, 'settings.json'),
+    ...(model ? ['--model', model] : []), ...(tools.length ? ['--json-schema', path.join(dir, 'schema.json')] : [])];
+  // there is no switch for a system prompt either
+  const content = `Du arbeitest hier nicht als Programmierer, sondern genau in der folgenden Rolle. Dateien, Befehle und Unteragenten sind gesperrt; ${req.web ? 'die Websuche darfst du nutzen' : 'nutze auch keine Websuche'}.\n\n${req.system}${tools.length ? appFunctions(tools, 'als JSON-Text nach Schema', ' (finish)') : ''}\n\n# Gespräch\n\n${cliInput(req)}`;
+  if (Buffer.byteLength(content) > AGY_MAX_BYTES) throw new LlmError('Die Anfrage ist für Gemini zu lang, bitte einen neuen Chat beginnen', 400);
+  const { out, err } = await runCli('Gemini', bin, args, JSON.stringify({ event: 'user', message: { content } }) + '\n', cliTimeout(req),
+    { 'settings.json': JSON.stringify({ permissions: { deny: req.web ? AGY_DENY : [...AGY_DENY, 'read_url(*)'] } }), 'schema.json': STRICT_SCHEMA }, /Authentication required/);
+  if (/authentication required/i.test(err)) throw new LlmError('Gemini ist nicht angemeldet: unter Einstellungen → KI neu verbinden', 401);
+  const r = out.split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }).filter(e => e.event === 'result').pop()?.result;
+  // Antigravity keeps every conversation on disk: remove this one again, it holds training data
+  if (r?.conversation_id) { const c = command(bin, ['conversations', 'clean', '--yes', r.conversation_id]); spawn(c.bin, c.args, { env: c.env, windowsHide: true, stdio: 'ignore' }).on('error', () => {}); }
+  if (r?.status !== 'SUCCESS' || !(r.structured_output || String(r.response || '').trim())) throw cliError(String(r?.error || err.trim() || 'Keine Antwort von Gemini'));
+  if (!tools.length) return { content: [{ type: 'text', text: String(r.response) }], stop_reason: 'end_turn' };
+  return cliAnswer(r.structured_output || { text: r.response });
+}
+
 export async function chat(req: ChatReq): Promise<ChatRes> {
   const c = llmConfig();
-  if (!llmReady()) throw new LlmError('KI nicht konfiguriert (LLM_MODEL / LLM_API_KEY in .env.local)', 400);
+  if (!llmReady()) throw new LlmError('Keine KI verbunden: unter Einstellungen → KI auswählen', 400);
   const model = req.quick && c.quickModel ? c.quickModel : c.model;
   if (c.style === 'claude-cli') return chatClaudeCli(model, req);
   if (c.style === 'codex-cli') return chatCodexCli(model, req);
+  if (c.style === 'gemini-cli') return chatGeminiCli(model, req);
   if (c.style === 'anthropic') return chatAnthropic(c, model, req);
   return req.web && webSupported() ? chatWeb(c, model, req) : chatOpenAI(c, model, req);
 }

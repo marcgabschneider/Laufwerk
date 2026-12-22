@@ -12,7 +12,7 @@ const fmtNum = (x, d = 0) => x == null || !isFinite(x) ? '–' : Number(x).toLoc
 // ------------------------------------------------------------ state
 const DEFAULT_PROFILE = { name: '', age: null, heightCm: null, weightKg: null, maxHR: null, restHR: null, lthr: null, lt1Pace: null, lt2Pace: null, weeklyKm: null, daysPerWeek: null, longRunDay: 6, efforts: [], history: [] };
 const S = {
-  tab: 'heute', profile: Object.assign({}, DEFAULT_PROFILE), activities: [], plan: null, checkins: [], chat: [], chats: [], chatId: null, garmin: null,
+  tab: 'heute', profile: Object.assign({}, DEFAULT_PROFILE), activities: [], plan: null, single: { weeks: [] }, checkins: [], chat: [], chats: [], chatId: null, garmin: null,
   derived: null, syncing: false, coachBusy: false, planUndo: null, aiBusy: false
 };
 const CAP = { db: null, uid: null, sample: null, tools: false, downloads: null, ready: false };
@@ -49,7 +49,7 @@ function loadChats(d) {
     const c = newChatObj(); c.items = d.items; c.created = d.items[0].t || c.created; c.updated = d.items[d.items.length - 1].t || c.updated; S.chats = [c];
   } else S.chats = [];
   S.chats.forEach(c => { if (!c.title) c.title = chatTitle(c); });
-  openChat(S.chatId); // page load: unknown id = empty chat; reload after a sync: the open chat stays
+  openChat(null); // always starts with an empty chat
 }
 function chatTitle(c) { const m = c.items.find(x => x.role === 'user'); return m ? m.content.replace(/\s+/g, ' ').slice(0, 60) : ''; }
 function openChat(id) {
@@ -70,7 +70,10 @@ function save(what) {
   setSync('speichert …');
   all.forEach(w => {
     if (w === 'profile') queueWrite('profile', () => userDoc('profile').set({ profile: S.profile, updatedAt: new Date().toISOString() }));
-    if (w === 'plan') queueWrite('plan', () => S.plan ? userDoc('plan').set({ plan: S.plan }) : userDoc('plan').delete());
+    if (w === 'plan') { // both: a session can move between the plan and the single ones
+      queueWrite('plan', () => S.plan ? userDoc('plan').set({ plan: S.plan }) : userDoc('plan').delete());
+      queueWrite('einheiten', () => { const days = singleDays(); return days.length ? userDoc('einheiten').set({ days }) : userDoc('einheiten').delete(); });
+    }
     if (w === 'vorlage') queueWrite('vorlage', () => S.vorlage ? userDoc('vorlage').set(S.vorlage) : userDoc('vorlage').delete());
     if (w === 'checkins') queueWrite('checkins', () => userDoc('checkins').set({ items: S.checkins.slice(-120) }));
     if (w === 'chat') queueWrite('chat', () => userDoc('chat').set(chatDoc()));
@@ -89,20 +92,21 @@ function save(what) {
 
 async function loadStored() {
   if (!CAP.db) throw new Error('server unreachable');
-  const [p, plan, ck, chat, idx, gm] = await Promise.all(['profile', 'plan', 'checkins', 'chat', 'acts-index', 'garmin'].map(n => userDoc(n).get()));
+  const [p, plan, ck, chat, idx, gm, single] = await Promise.all(['profile', 'plan', 'checkins', 'chat', 'acts-index', 'garmin', 'einheiten'].map(n => userDoc(n).get()));
   S.garmin = gm.exists ? gm.data() : null;
-  if (!p.exists) return false;
-  if (!S.booted) S.profile = Object.assign({}, DEFAULT_PROFILE, p.data().profile || {}); // only edited here: a reload after a sync must not undo what is being typed
-  S.plan = plan.exists ? plan.data().plan : null;
-  S.checkins = ck.exists ? (ck.data().items || []) : [];
-  loadChats(chat.exists ? chat.data() : null);
+  if (!S.booted) { // all this is only edited here: a reload after a sync must not undo what is not saved yet
+    if (p.exists) S.profile = Object.assign({}, DEFAULT_PROFILE, p.data().profile || {});
+    S.plan = plan.exists ? plan.data().plan : null;
+    S.single = { weeks: [] }; if (single.exists) (single.data().days || []).forEach(d => singleWeek(d.date).days.push(d));
+    S.checkins = ck.exists ? (ck.data().items || []) : [];
+    loadChats(chat.exists ? chat.data() : null);
+  }
   const years = idx.exists ? (idx.data().years || []) : [];
   S._knownYears = years;
   const docs = await Promise.all(years.map(y => userDoc('acts-' + y).get()));
   S.activities = [];
   docs.forEach(d => { if (d.exists) (d.data().rows || []).forEach(r => S.activities.push(E.unpackAct(r))); });
   S.activities.sort((a, b) => (a.start || a.date) < (b.start || b.date) ? -1 : 1);
-  return true;
 }
 
 function setSync(t) { const el = $('#sync'); if (el) el.textContent = t; }
@@ -211,6 +215,19 @@ function stepsHtml(dsl, rp) {
 function doneFor(date) {
   return S.activities.filter(a => a.date === date && a.sport === 'run');
 }
+// Sessions outside of a plan (created by the coach) sit in weeks like those of a plan, so every plan function works on both.
+const singleDays = () => S.single.weeks.flatMap(w => w.days).sort((a, b) => a.date < b.date ? -1 : 1);
+function singleWeek(date) {
+  const start = E.isoDate(E.mondayOf(date));
+  let w = S.single.weeks.find(x => x.start === start);
+  if (!w) { w = { start, single: true, days: [] }; S.single.weeks.push(w); }
+  return w;
+}
+const plannedOn = date => E.planDayByDate(S.plan, date) || E.planDayByDate(S.single, date);
+const plannedDays = () => (S.plan ? S.plan.weeks.flatMap(w => w.days) : []).concat(singleDays()).sort((a, b) => a.date < b.date ? -1 : 1);
+const rpPace = () => S.plan ? S.plan.rpPace : null;
+const weekName = w => w.single ? 'einzelne Einheit' : `${w.phaseLabel}, Woche ${w.index}`;
+function annotate() { if (S.plan) E.annotatePlan(S.plan, zonesNow()); S.single.rpPace = rpPace(); E.annotatePlan(S.single, zonesNow()); }
 function latestCheckin() { return S.checkins.length ? S.checkins[S.checkins.length - 1] : null; }
 function tsbState(t) { return t > 5 ? ['good', 'frisch'] : t >= -10 ? ['neutral', 'ausgeglichen'] : t >= -30 ? ['warn', 'produktiv belastet'] : ['bad', 'hohe Ermüdung']; }
 function acwrState(a) { return a == null ? ['neutral', 'zu wenig Daten'] : a < 0.8 ? ['warn', 'unter Gewohnheit'] : a <= 1.3 ? ['good', 'im Rahmen'] : a <= 1.5 ? ['warn', 'erhöht'] : ['bad', 'Sprung zu groß']; }
@@ -218,8 +235,7 @@ function acwrState(a) { return a == null ? ['neutral', 'zu wenig Daten'] : a < 0
 // ------------------------------------------------------------ view: Heute
 function viewHeute() {
   const D = S.derived, m = D.metrics, z = D.zones;
-  const planToday = S.plan ? E.planDayByDate(S.plan, TODAY) : null;
-  const next = S.plan ? S.plan.weeks.flatMap(w => w.days).find(d => d.date > TODAY) : null;
+  const planToday = plannedOn(TODAY), next = plannedDays().find(d => d.date > TODAY);
   const ck = latestCheckin(); const ckToday = ck && ck.date === TODAY ? ck : null;
   const rd = ckToday ? E.readiness(ckToday, m, S.profile.restHR) : null;
   const done = doneFor(TODAY);
@@ -227,19 +243,20 @@ function viewHeute() {
   if (planToday) {
     const d = planToday.day;
     hero = `<div class="wk-hero"><span class="lanes"></span>
-      <div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(planToday.week.phaseLabel)}, Woche ${planToday.week.index}</div>
+      <div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(weekName(planToday.week))}</div>
       <h2>${esc(d.title)}</h2>
       <div class="row small" style="gap:14px"><span class="mono">≈ ${fmtNum(d.estKm, 1)} km</span><span class="mono">≈ ${d.estMin} min</span>${done.length ? `<span class="pill good">erledigt: ${fmtNum(done.reduce((s, a) => s + a.distance, 0) / 1000, 1)} km</span>` : ''}</div>
-      ${stepsHtml(d.dsl, S.plan.rpPace)}
+      ${stepsHtml(d.dsl, rpPace())}
       ${d.notes ? `<p class="small" style="opacity:.8">${esc(d.notes)}</p>` : ''}
       <div class="row"><button class="btn primary" data-act="open-day" data-date="${d.date}">Details &amp; Export</button><button class="btn" data-act="coach-open">Mit Coach anpassen</button></div></div>`;
-  } else if (S.plan) {
-    hero = `<div class="wk-hero"><span class="lanes"></span><div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</div><h2>Ruhetag</h2>
+  } else if (S.plan || next) {
+    hero = `<div class="wk-hero"><span class="lanes"></span><div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</div><h2>${S.plan ? 'Ruhetag' : 'Heute nichts geplant'}</h2>
       ${next ? `<p style="opacity:.85">Nächste Einheit: <b>${esc(next.title)}</b> · ${esc(fmtDate(next.date))}</p>` : ''}
       ${next ? `<div class="row"><button class="btn" data-act="open-day" data-date="${next.date}">Nächste Einheit ansehen</button></div>` : ''}</div>`;
   } else {
-    hero = `<div class="wk-hero"><span class="lanes"></span><div class="eyebrow">Noch kein Plan</div><h2>Plan erstellen</h2>
-      <div class="row"><button class="btn primary" data-act="goto" data-tab="plan">Zum Planer</button></div></div>`;
+    hero = `<div class="wk-hero"><span class="lanes"></span><div class="eyebrow">Noch kein Plan</div><h2>Was möchtest du laufen?</h2>
+      <p style="opacity:.85">Lass dir einen Trainingsplan erstellen oder bitte den Coach um eine einzelne Einheit.</p>
+      <div class="row"><button class="btn primary" data-act="goto" data-tab="plan">Plan erstellen</button><button class="btn" data-act="coach-workout">Einzelne Einheit</button></div></div>`;
   }
   const readinessCard = `<div class="card readiness">
       <div class="card-h" style="margin:0"><h3>Tagesform</h3>${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">${rd.level === 'go' ? 'bereit' : rd.level === 'caution' ? 'vorsichtig' : 'erholen'}</span>` : ''}</div>
@@ -430,7 +447,7 @@ function viewKalender() {
   const cells = []; let kmDone = 0, kmPlan = 0, nDone = 0;
   for (let d = start; d <= end; d = E.addDays(d, 1)) {
     const date = E.isoDate(d), inMonth = date.slice(0, 7) === CAL.month;
-    const pd = S.plan ? E.planDayByDate(S.plan, date) : null;
+    const pd = plannedOn(date);
     const day = pd && pd.day;
     const acts = S.activities.filter(a => a.date === date);
     const runs = acts.filter(a => a.sport === 'run');
@@ -447,12 +464,12 @@ function viewKalender() {
       <div class="row"><button class="btn" data-act="cal-prev" aria-label="Vorheriger Monat">←</button><button class="btn" data-act="cal-today">Heute</button><button class="btn" data-act="cal-next" aria-label="Nächster Monat">→</button></div></div>
     <div class="metrics">
       <div class="metric"><span class="eyebrow">Gelaufen</span><span class="v">${fmtNum(kmDone)}<small>km</small></span></div>
-      <div class="metric"><span class="eyebrow">Geplant</span><span class="v">${S.plan ? fmtNum(kmPlan) : '–'}<small>${S.plan ? 'km' : ''}</small></span></div>
+      <div class="metric"><span class="eyebrow">Geplant</span><span class="v">${kmPlan ? fmtNum(kmPlan) : '–'}<small>${kmPlan ? 'km' : ''}</small></span></div>
       <div class="metric"><span class="eyebrow">Aktivitäten</span><span class="v">${nDone}</span></div>
     </div></section>
-    <div class="cal-legend"><span><i style="background:var(--z1)"></i>locker</span><span><i style="background:var(--z2)"></i>lang</span><span><i style="background:var(--z4)"></i>Qualität</span><span><i style="background:var(--accent)"></i>Wettkampf</span><span><i style="background:var(--good)"></i>erledigt</span>${S.plan ? '<span class="muted drag-hint">Einheiten mit der Maus verschieben</span>' : ''}</div>
+    <div class="cal-legend"><span><i style="background:var(--z1)"></i>locker</span><span><i style="background:var(--z2)"></i>lang</span><span><i style="background:var(--z4)"></i>Qualität</span><span><i style="background:var(--accent)"></i>Wettkampf</span><span><i style="background:var(--good)"></i>erledigt</span>${plannedDays().length ? '<span class="muted drag-hint">Einheiten mit der Maus verschieben</span>' : ''}</div>
     <div class="cal"><div class="cal-h">${E.DOW_DE.map(x => `<span>${x}</span>`).join('')}</div><div class="cal-g">${cells.join('')}</div></div>
-    ${S.plan ? '' : '<p class="small muted">Noch kein Plan – im Kalender stehen nur erledigte Aktivitäten. <button class="btn ghost small" data-act="goto" data-tab="plan">Plan erstellen</button></p>'}`;
+    ${S.plan ? '' : '<p class="small muted">Kein Trainingsplan. <button class="btn ghost small" data-act="coach-workout">Einzelne Einheit mit dem Coach anlegen</button><button class="btn ghost small" data-act="goto" data-tab="plan">Plan erstellen</button></p>'}`;
 }
 
 // ------------------------------------------------------------ Aktivität im Detail
@@ -583,7 +600,8 @@ function wizardHtml() {
       <div class="avail">${DOW_LONG.map((d, i) => { const cur = Array.isArray(S.profile.availability) ? S.profile.availability[i] : null; return `<div class="av-row"><span>${d}</span><div class="seg">${['none', 'little', 'much'].map(v => `<button type="button" data-act="avail" data-dow="${i}" data-v="${v}" aria-pressed="${cur === v}">${AV_LABEL[v]}</button>`).join('')}</div></div>`; }).join('')}</div>
       <span class="small muted">Keine = kein Lauf · Wenig = eher kürzere Einheiten · Viel = die langen Einheiten. Relativ gemeint, keine feste Grenze. Nicht gesetzt = flexibel.</span></div>
     <label class="f">Wünsche (optional)<textarea id="w-wish" data-w="wish" placeholder="z. B. Intervalle lieber auf der Bahn, 20.–27.11. Urlaub ohne Laufen, mittwochs Lauftreff">${esc(W.wish)}</textarea></label>
-    ${CAP.sample ? '' : '<p class="small muted">Keine KI verbunden – Pläne werden von der KI erstellt.</p>'}
+    ${CAP.sample ? '' : '<p class="small muted">Keine KI verbunden – Pläne werden von der KI erstellt. <button class="btn ghost small" data-act="goto" data-tab="daten">KI verbinden</button></p>'}
+    ${singleDays().some(d => d.date >= TODAY) ? '<p class="small muted">Deine einzeln geplanten Einheiten ab dem Planstart gehen im neuen Plan auf.</p>' : ''}
     ${err ? `<p class="note warn">${esc(err)}</p>` : preview}
     ${W.suggest ? `<div class="note info stack" style="gap:6px"><span>${esc(W.suggest.text)}</span>
       <div class="row"><button class="btn primary" data-act="suggest-yes">Ja, ${esc(E.fmtTime(W.suggest.time))} angehen</button><button class="btn ghost" data-act="suggest-no">Andere Zielzeit</button></div></div>` : ''}
@@ -657,7 +675,7 @@ async function makePlanAI() {
   const tBase = E.trainingBase(S.activities, TODAY);
   const weeks16 = D.weekly.map(w => `${w.week}: ${fmtNum(w.km, 1)} km, ${w.runs} Läufe, längster ${fmtNum(w.longest, 1)} km`).join('\n');
   const av = Array.isArray(S.profile.availability) ? S.profile.availability.map((v, i) => `${DOW_LONG[i]}: ${AV_LABEL[v] || 'flexibel'}`).join(', ') + ' (relativ: längere Einheiten auf Tage mit viel Zeit, kürzere auf Tage mit wenig Zeit; „wenig“ ist keine feste Grenze; „keine“ = kein Lauf)' : 'nicht angegeben';
-  const wish = W.wish.trim();
+  const wish = W.wish.trim(), alone = singleDays().filter(d => d.date >= goal.startDate && d.date <= goal.raceDate);
   S.aiBusy = true; render();
   aiCtl = new AbortController();
   const prog = () => $('#ai-progress');
@@ -675,7 +693,7 @@ PLANSTART: ${goal.startDate}. Tage vor dem Planstart weglassen.
 ${tBase ? `KÜRZESTER LAUF: ${fmtNum(tBase.minKm, 1)} km mit Ein- und Auslaufen. Lieber einen Lauf weniger als mehrere kurze; kürzer nur, wenn ein Wunsch es verlangt.\n` : ''}LAUFTAGE PRO WOCHE: ${S.profile.daysPerWeek ? S.profile.daysPerWeek : 'nicht festgelegt – du entscheidest'}.
 BEVORZUGTER TAG FÜR DEN LANGEN LAUF: ${DOW_LONG[S.profile.longRunDay != null ? S.profile.longRunDay : 6]}.
 ZEIT PRO WOCHENTAG: ${av}
-WÜNSCHE DES ATHLETEN (verbindlich, haben Vorrang; in "summary" bestätigen, wie du sie umgesetzt hast): ${wish || 'keine'}
+${alone.length ? `SCHON GEPLANT (einzelne Einheiten, möglichst an diesen Tagen übernehmen): ${alone.map(d => `${d.date} ${d.title}: ${d.dsl}`).join(' | ')}\n` : ''}WÜNSCHE DES ATHLETEN (verbindlich, haben Vorrang; in "summary" bestätigen, wie du sie umgesetzt hast): ${wish || 'keine'}
 
 ATHLET:
 ${athleteSummary()}
@@ -731,6 +749,12 @@ dow: 0=Mo … 6=So. Nur Lauftage aufführen. Der Wettkampf am ${goal.raceDate} i
     const kms = weeks.map(w => w.estKm || 0);
     plan.volume = { startKm: kms.find(k => k > 0) || 0, peakKm: Math.max(...kms) };
     S.plan = plan; S.vorlage = null; W.confirmNew = false;
+    // single sessions within the weeks of the plan are part of it now: those before its start and after the race stay, the others were given to the AI
+    S.single.weeks.forEach(w => {
+      const pw = weeks.find(x => x.start === w.start); if (!pw) return;
+      pw.days = pw.days.concat(w.days.filter(d => d.date < goal.startDate || d.date > goal.raceDate)).sort((a, b) => a.dow - b.dow); w.days = [];
+    });
+    annotate();
     save(['plan', 'profile', 'vorlage']);
     toast(bad ? `Plan erstellt · ${bad} Einheit(en) mit ungültiger Notation verworfen` : 'Plan erstellt');
   } catch (e) {
@@ -747,7 +771,7 @@ const TYPES = ['easy', 'long', 'quality', 'recovery', 'race'];
 // ------------------------------------------------------------ day sheet
 let SHEET = null;
 function openDay(date) {
-  const hit = E.planDayByDate(S.plan, date);
+  const hit = plannedOn(date);
   if (!hit) return;
   SHEET = { date, title: hit.day.title, dsl: hit.day.dsl, notes: hit.day.notes || '', type: hit.day.type, moveTo: '', confirmDel: false };
   renderSheet();
@@ -755,16 +779,16 @@ function openDay(date) {
 function renderSheet() {
   const ov = $('#overlay');
   if (!SHEET) { ov.innerHTML = ''; return; }
-  const hit = E.planDayByDate(S.plan, SHEET.date);
+  const hit = plannedOn(SHEET.date);
   if (!hit) { SHEET = null; ov.innerHTML = ''; return; }
   const d = hit.day, err = E.validateDsl(SHEET.dsl);
-  const est = err ? null : E.estimateWorkout(SHEET.dsl, zonesNow(), S.plan.rpPace);
+  const est = err ? null : E.estimateWorkout(SHEET.dsl, zonesNow(), rpPace());
   const done = doneFor(SHEET.date);
   ov.innerHTML = `<div class="sheet-bg" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true" aria-label="Einheit">
-    <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">${esc(fmtDate(SHEET.date, { weekday: 'long', day: 'numeric', month: 'long' }))} · Woche ${hit.week.index} · ${esc(hit.week.phaseLabel)}</span><button class="btn ghost" data-act="close-sheet-btn" aria-label="Schließen">✕</button></div>
+    <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">${esc(fmtDate(SHEET.date, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(weekName(hit.week))}</span><button class="btn ghost" data-act="close-sheet-btn" aria-label="Schließen">✕</button></div>
     <h2>${esc(d.title)}</h2>
     <div class="row small"><span class="mono">≈ ${est ? fmtNum(est.distanceM / 1000, 1) : '–'} km</span><span class="mono">≈ ${est ? Math.round(est.durationSec / 60) : '–'} min</span><span class="mono">Belastung ${est ? Math.round(est.load) : '–'}</span></div>
-    ${err ? `<p class="note warn">${esc(err)}</p>` : stepsHtml(SHEET.dsl, S.plan.rpPace)}
+    ${err ? `<p class="note warn">${esc(err)}</p>` : stepsHtml(SHEET.dsl, rpPace())}
     ${d.notes ? `<p class="ink2">${esc(d.notes)}</p>` : ''}
     ${done.length ? `<p class="note info">Gelaufen: ${done.map(a => `${esc(a.name || 'Lauf')} ${fmtNum(a.distance / 1000, 1)} km in ${E.fmtTime(a.duration)} (${E.fmtPace(a.duration / (a.distance / 1000))}/km)`).join(', ')}</p>` : ''}
     <div class="row"><button class="btn primary" data-act="export-day" ${CAP.downloads && !err ? '' : 'disabled'}>Export (FIT)</button>${SHEET.date >= TODAY ? `<button class="btn" data-act="day-coach" ${CAP.sample && !S.coachBusy ? '' : 'disabled'}>Mit Coach ändern</button>` : ''}</div>
@@ -775,52 +799,57 @@ function renderSheet() {
       <label class="f">Notiz<textarea id="s-notes" data-s="notes">${esc(SHEET.notes)}</textarea></label>
       <div class="row"><button class="btn dark" data-act="save-day" ${err ? 'disabled' : ''}>Speichern</button></div>
       <div class="row"><label class="f" style="flex:1">Verschieben auf<input type="date" id="s-move" data-s="moveTo" value="${esc(SHEET.moveTo)}"></label><button class="btn" data-act="move-day" ${SHEET.moveTo ? '' : 'disabled'} style="align-self:end">Verschieben</button></div>
-      <div class="row">${SHEET.confirmDel ? `<button class="btn danger" data-act="del-day-yes">Wirklich zum Ruhetag machen</button><button class="btn ghost" data-act="del-day-no">Abbrechen</button>` : `<button class="btn danger" data-act="del-day">Zum Ruhetag machen</button>`}</div>
+      <div class="row">${SHEET.confirmDel ? `<button class="btn danger" data-act="del-day-yes">${hit.week.single ? 'Wirklich löschen' : 'Wirklich zum Ruhetag machen'}</button><button class="btn ghost" data-act="del-day-no">Abbrechen</button>` : `<button class="btn danger" data-act="del-day">${hit.week.single ? 'Einheit löschen' : 'Zum Ruhetag machen'}</button>`}</div>
     </div></details>
   </div></div>`;
 }
 
 // plan mutations (also used by the coach tools)
-function findWeekForDate(date) { return S.plan && S.plan.weeks.find(w => date >= w.start && date <= E.isoDate(E.addDays(w.start, 6))); }
+/** Week of the plan, outside of it the week with the single sessions */
+function findWeekForDate(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(E.parseDate(date))) throw new Error('Datum als YYYY-MM-DD angeben');
+  return (S.plan && S.plan.weeks.find(w => date >= w.start && date <= E.isoDate(E.addDays(w.start, 6)))) || singleWeek(date);
+}
 function setWorkout(date, fields) {
-  const w = findWeekForDate(date); if (!w) throw new Error('Datum liegt außerhalb des Plans');
-  if (fields.dsl != null) { const e = E.validateDsl(fields.dsl); if (e) throw new Error('Ungültige Notation: ' + e); }
+  const w = findWeekForDate(date);
+  if (fields.dsl != null) {
+    const e = E.validateDsl(fields.dsl); if (e) throw new Error('Ungültige Notation: ' + e);
+    if (!rpPace() && E.parseWorkout(fields.dsl).flatMap(s => s.steps || [s]).some(s => s.target && s.target.type === 'rp')) throw new Error('RP (Renntempo) gibt es nur mit Trainingsplan, bitte Zone oder Pace angeben');
+  }
   let d = w.days.find(x => x.date === date);
   if (!d) { d = { date, dow: E.dowMon(date), type: 'easy', title: 'Lauf', dsl: 'RUN 40min Z2', notes: '' }; w.days.push(d); w.days.sort((a, b) => a.dow - b.dow); }
   ['title', 'dsl', 'notes', 'type'].forEach(k => { if (fields[k] != null) d[k] = k === 'type' && !TYPES.includes(fields[k]) ? d[k] : String(fields[k]); });
-  E.annotatePlan(S.plan, zonesNow());
+  annotate();
   return d;
 }
 function removeWorkout(date) {
-  const w = findWeekForDate(date); if (!w) throw new Error('Datum liegt außerhalb des Plans');
+  const w = findWeekForDate(date);
   const before = w.days.length; w.days = w.days.filter(x => x.date !== date);
   if (w.days.length === before) throw new Error('An diesem Tag ist keine Einheit geplant');
-  E.annotatePlan(S.plan, zonesNow());
+  annotate();
 }
 /** Drag and drop: from today on, not on days already run, races stay on their date */
 function canMove(date) {
-  const w = findWeekForDate(date);
-  if (!w || date < TODAY || date >= S.plan.goal.raceDate || doneFor(date).length) return false;
-  const d = w.days.find(x => x.date === date);
-  return !d || d.type !== 'race';
+  if (date < TODAY || doneFor(date).length) return false;
+  const w = findWeekForDate(date), d = w.days.find(x => x.date === date);
+  return (w.single || date < S.plan.goal.raceDate) && (!d || d.type !== 'race');
 }
 function dropWorkout(from, to) {
   if (from === to || !canMove(from) || !canMove(to)) return;
   const r = moveWorkout(from, to), w = findWeekForDate(to);
   S.planUndo = null; // undoing the coach would silently undo this move too
   save('plan'); render();
-  toast(`Einheit ${r}` + (w.days.length > 6 && S.profile.daysPerWeek !== 7 ? `. Achtung: Woche ${w.index} hat jetzt keinen Ruhetag.` : ''));
+  toast(`Einheit ${r}` + (!w.single && w.days.length > 6 && S.profile.daysPerWeek !== 7 ? `. Achtung: Woche ${w.index} hat jetzt keinen Ruhetag.` : ''));
 }
 function moveWorkout(from, to) {
   const wf = findWeekForDate(from), wt = findWeekForDate(to);
-  if (!wf || !wt) throw new Error('Datum liegt außerhalb des Plans');
   const d = wf.days.find(x => x.date === from); if (!d) throw new Error('An diesem Tag ist keine Einheit geplant');
   const other = wt.days.find(x => x.date === to);
   wf.days = wf.days.filter(x => x !== d);
   if (other) { wt.days = wt.days.filter(x => x !== other); other.date = from; other.dow = E.dowMon(from); wf.days.push(other); }
   d.date = to; d.dow = E.dowMon(to); wt.days.push(d);
   [wf, wt].forEach(w => w.days.sort((a, b) => a.dow - b.dow));
-  E.annotatePlan(S.plan, zonesNow());
+  annotate();
   return other ? 'getauscht' : 'verschoben';
 }
 
@@ -830,9 +859,9 @@ async function offer(filename, bytes) {
   try { await CAP.downloads.save({ filename, data: new Blob([bytes], { type: 'application/zip' }) }); toast('Gespeichert: ' + filename); }
   catch (e) { if (e && e.code !== 'declined') toast(e && e.code === 'rate_limited' ? 'Ein Download-Dialog ist schon offen.' : 'Download nicht möglich.'); }
 }
-function exportDays(filter, name) {
+function exportDays(filter, name, plan = S.plan) {
   const z = zonesNow(); if (!z) { toast('Ohne Zonen kein Export möglich. Trage eine Bestleistung ein.'); return; }
-  offer(name, E.exportBundle(S.plan, z, filter));
+  offer(name, E.exportBundle(plan, z, filter));
 }
 // ------------------------------------------------------------ check-in
 let CK = null;
@@ -888,7 +917,7 @@ function viewCoach() {
       ${CAP.sample || !S.booted ? '' : '<div class="row"><span class="pill warn">Keine KI verbunden</span><button class="btn" data-act="goto" data-tab="daten">KI verbinden</button></div>'}
     </div>
     <div class="msgs" id="msgs">${msgs || `<div class="msg sys">Noch keine Nachrichten. Starte mit einem Check-in oder einer Frage.</div>`}${S.coachBusy ? '<div class="msg ai" id="ai-live"><span class="spin"></span> denkt nach …</div>' : ''}
-      ${S.planUndo && !S.coachBusy ? `<div class="msg sys"><button class="btn" data-act="undo-plan">Planänderungen des Coaches rückgängig machen</button></div>` : ''}</div>
+      ${S.planUndo && !S.coachBusy ? `<div class="msg sys"><button class="btn" data-act="undo-plan">Änderungen des Coaches rückgängig machen</button></div>` : ''}</div>
     <div class="composer"><textarea id="c-input" aria-label="Nachricht an den Coach" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
       ${S.coachBusy ? '<button class="btn" data-act="coach-stop">Stopp</button>' : `<button class="btn primary" data-act="coach-send" ${CAP.sample ? '' : 'disabled'}>Senden</button>`}</div>`;
 }
@@ -933,10 +962,10 @@ function coachTools(markChanged) {
   const guard = fn => async input => { markChanged(); const r = fn(input); save('plan'); return r; };
   return [
     { name: 'get_workouts', description: 'Liefert geplante Einheiten zwischen zwei Daten (YYYY-MM-DD, inklusive). Für Tage außerhalb der Übersicht im Kontext.', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
-      execute: i => S.plan.weeks.flatMap(w => w.days).filter(d => d.date >= String(i.from) && d.date <= String(i.to)).map(d => ({ date: d.date, type: d.type, title: d.title, dsl: d.dsl, km: d.estKm })) },
-    { name: 'set_workout', description: 'Legt die Einheit an einem Datum an oder ersetzt sie. Felder: date, title, dsl (Workout-Notation), type (easy|long|quality|recovery|race), notes. Gibt die gespeicherte Einheit zurück.', inputSchema: { type: 'object', properties: { date: { type: 'string' }, title: { type: 'string' }, dsl: { type: 'string' }, type: { type: 'string' }, notes: { type: 'string' } }, required: ['date'] },
+      execute: i => plannedDays().filter(d => d.date >= String(i.from) && d.date <= String(i.to)).map(d => ({ date: d.date, type: d.type, title: d.title, dsl: d.dsl, km: d.estKm })) },
+    { name: 'set_workout', description: 'Legt die Einheit an einem Datum an oder ändert sie, auch ohne Trainingsplan oder außerhalb davon. Felder: date, title, dsl (Workout-Notation), type (easy|long|quality|recovery|race), notes. Gibt die gespeicherte Einheit zurück.', inputSchema: { type: 'object', properties: { date: { type: 'string' }, title: { type: 'string' }, dsl: { type: 'string' }, type: { type: 'string' }, notes: { type: 'string' } }, required: ['date'] },
       execute: guard(i => { const d = setWorkout(String(i.date), i); return { ok: true, date: d.date, title: d.title, dsl: d.dsl, km: d.estKm }; }) },
-    { name: 'remove_workout', description: 'Streicht die Einheit an einem Datum (wird Ruhetag).', inputSchema: { type: 'object', properties: { date: { type: 'string' } }, required: ['date'] },
+    { name: 'remove_workout', description: 'Streicht die Einheit an einem Datum (im Plan wird daraus ein Ruhetag).', inputSchema: { type: 'object', properties: { date: { type: 'string' } }, required: ['date'] },
       execute: guard(i => { removeWorkout(String(i.date)); return { ok: true }; }) },
     { name: 'move_workout', description: 'Verschiebt eine Einheit auf ein anderes Datum. Liegt dort schon eine, werden beide getauscht.', inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
       execute: guard(i => ({ ok: true, result: moveWorkout(String(i.from), String(i.to)) })) }
@@ -949,18 +978,18 @@ async function api(url, init) {
   if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status);
   return j;
 }
-async function planWritten() { const q = writeQueue.plan; while (q && (q.running || q.pending)) await (q.running || new Promise(r => setTimeout(r, 50))); }
+async function planWritten() { for (const q of [writeQueue.plan, writeQueue.einheiten]) while (q && (q.running || q.pending)) await (q.running || new Promise(r => setTimeout(r, 50))); }
 function intervalsTools() {
   return [
-    { name: 'intervals_calendar', description: 'Liest den Kalender in Intervals.icu zwischen zwei Daten (YYYY-MM-DD, höchstens ein Jahr). Liefert je Eintrag id, date, category (WORKOUT = geplantes Workout, das Intervals.icu an die Uhr bzw. Garmin Connect schickt; außerdem NOTE, RACE_A usw.), name und laufwerk (true = von Laufwerk aus dem Plan gesendet).',
+    { name: 'intervals_calendar', description: 'Liest den Kalender in Intervals.icu zwischen zwei Daten (YYYY-MM-DD, höchstens ein Jahr). Liefert je Eintrag id, date, category (WORKOUT = geplantes Workout, das Intervals.icu an die Uhr bzw. Garmin Connect schickt; außerdem NOTE, RACE_A usw.), name und laufwerk (true = von Laufwerk gesendet).',
       inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
       execute: async i => (await api(`/api/quelle/kalender?from=${encodeURIComponent(i.from)}&to=${encodeURIComponent(i.to)}`)).events },
-    { name: 'intervals_delete', description: 'Löscht Einträge aus dem Intervals.icu-Kalender per id (vorher mit intervals_calendar holen). Ob ein Workout danach auch aus Garmin Connect verschwindet, entscheidet Intervals.icu; der Athlet soll es dort prüfen. Workouts mit laufwerk=true kommen beim nächsten Senden zurück, solange der Tag im Laufwerk-Plan steht; dauerhaft weg nur mit remove_workout im Plan.',
+    { name: 'intervals_delete', description: 'Löscht Einträge aus dem Intervals.icu-Kalender per id (vorher mit intervals_calendar holen). Ob ein Workout danach auch aus Garmin Connect verschwindet, entscheidet Intervals.icu; der Athlet soll es dort prüfen. Workouts mit laufwerk=true kommen beim nächsten Senden zurück, solange die Einheit in Laufwerk geplant ist; dauerhaft weg nur mit remove_workout.',
       inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'integer' } } }, required: ['ids'] },
       execute: async i => api('/api/quelle/kalender', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: i.ids }) }) },
-    { name: 'intervals_send_plan', description: 'Sendet die geplanten Einheiten der nächsten Tage aus dem Laufwerk-Plan jetzt an Intervals.icu (von dort an die Uhr). Ohne diesen Aufruf passiert das erst beim nächsten Synchronisieren. Entfernt dort auch Laufwerk-Workouts, die nicht mehr im Plan stehen.',
+    { name: 'intervals_send_plan', description: 'Sendet die in Laufwerk geplanten Einheiten der nächsten Tage (aus dem Plan und einzelne) jetzt an Intervals.icu (von dort an die Uhr). Ohne diesen Aufruf passiert das erst beim nächsten Synchronisieren. Entfernt dort auch Laufwerk-Workouts, die in Laufwerk nicht mehr geplant sind.',
       inputSchema: { type: 'object', properties: {} },
-      execute: async () => { if (!S.plan) return { error: 'Kein Plan vorhanden' }; await planWritten(); const k = await api('/api/quelle/plan', { method: 'POST' }); srv().connections.quelleLastUpload = new Date().toISOString(); return k; } },
+      execute: async () => { await planWritten(); const k = await api('/api/quelle/plan', { method: 'POST' }); srv().connections.quelleLastUpload = new Date().toISOString(); return k; } },
     { name: 'activity_details', description: 'Details der Läufe an einem Datum (YYYY-MM-DD) aus Intervals.icu: Kilometer-Splits, Runden bzw. Intervalle mit Pace und Puls.',
       inputSchema: { type: 'object', properties: { date: { type: 'string' } }, required: ['date'] },
       execute: async i => {
@@ -985,9 +1014,9 @@ async function coachSend(text) {
   const history = S.chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12).map(m => ({ role: m.role, content: m.content }));
   while (history.length && history[0].role !== 'user') history.shift();
   let snapshot = null;
-  const mark = () => { if (!snapshot) snapshot = JSON.stringify(S.plan); };
+  const mark = () => { if (!snapshot) snapshot = JSON.stringify({ plan: S.plan, single: S.single }); };
   const opts = { mode: 'coach', web: true, signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'); if (el) { el.innerHTML = mdLite(t); scrollChat(); } } };
-  const tools = CAP.tools ? [REVIEW_TOOL].concat(S.plan ? coachTools(mark) : [], srv()?.connections?.quelle ? intervalsTools() : []) : [];
+  const tools = CAP.tools ? [REVIEW_TOOL].concat(coachTools(mark), srv()?.connections?.quelle ? intervalsTools() : []) : [];
   if (tools.length) opts.tools = tools;
   try {
     const res = await CAP.sample(history, opts); // the server adds system prompt + RAG context
@@ -998,7 +1027,7 @@ async function coachSend(text) {
   } finally {
     S.coachBusy = false;
     if (conv) conv.updated = Date.now();
-    if (snapshot) { S.planUndo = snapshot; toast('Coach hat den Plan angepasst'); }
+    if (snapshot) { S.planUndo = snapshot; toast('Coach hat deine Einheiten geändert'); }
     save('chat'); if (snapshot) render(); else renderCoach(); // the main view may hold a half-filled form
     scrollChat();
   }
@@ -1010,7 +1039,7 @@ const EF = { dist: '5k', km: '', time: '', date: TODAY };
 const HI = { kind: 'race', dist: 'm', km: '', time: '', date: TODAY };
 let confirmWipe = false;
 function maxHrHints() { return { measuredMax: S.activities.reduce((mx, a) => a.maxHr > mx ? a.maxHr : mx, 0), ageMax: S.profile.age ? Math.round(208 - 0.7 * S.profile.age) : null }; }
-/** Profile fields for the settings and for the questions after the first connection; data-p saves on change */
+/** Profile fields for the settings and for the first start; data-p saves on change */
 function profileFields(pre) {
   const p = S.profile, G = S.garmin || {}, fixed = v => v ? ' disabled' : '', { measuredMax, ageMax } = maxHrHints();
   return `<div class="fgrid">
@@ -1022,18 +1051,6 @@ function profileFields(pre) {
       <label class="f">Ruhe-HF<input type="number" id="${pre}-rest" data-p="restHR" value="${G.restHr || p.restHR || ''}"${fixed(G.restHr)} inputmode="numeric"></label>
     </div>`;
 }
-function openProfileForm() {
-  $('#overlay').innerHTML = `<div class="sheet-bg" data-act="close-pf"><div class="sheet" id="pf" role="dialog" aria-modal="true" aria-label="Nutzerprofil">
-    <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">Intervals.icu verbunden</span><button class="btn ghost" data-act="close-pf-btn" aria-label="Schließen">✕</button></div>
-    <h2>Erzähl kurz etwas über dich</h2>
-    <p class="small muted">Damit rechnen Coach und Trainingsplan. Deine Aktivitäten werden währenddessen geladen. Was du nicht weißt, lässt du leer; alles lässt sich später in den Einstellungen ändern.</p>
-    ${profileFields('q')}
-    <p class="small muted">Max-HF und Ruhe-HF: Liefert deine Uhr eigene Werte, gelten diese.</p>
-    <div class="row"><button class="btn primary" data-act="close-pf-btn">Fertig</button></div>
-  </div></div>`;
-  $('#q-name').focus();
-}
-function closeProfileForm() { document.activeElement.blur(); $('#overlay').innerHTML = ''; render(); } // blur: a half-typed field still saves
 function viewDaten() {
   const p = S.profile, acts = S.activities.slice().reverse();
   const runs = S.activities.filter(a => a.sport === 'run');
@@ -1054,6 +1071,7 @@ function viewDaten() {
     </div>
   </section>
 
+  <section class="card stack" style="gap:12px"><h3>KI</h3>${kiHtml()}</section>
   ${connectionsHtml()}
   <section class="card stack" style="gap:14px"><h3>Dateien importieren</h3>
     <label class="drop" id="drop" for="imp-file"><b>Dateien hierher ziehen oder auswählen</b><span class="small muted">.csv (Strava, Garmin) · .fit · .gpx</span><input type="file" id="imp-file" multiple accept=".csv,.fit,.gpx,text/csv" hidden><span class="btn dark">Dateien wählen</span></label>
@@ -1130,8 +1148,105 @@ function connectionsHtml() {
 }
 async function reloadFromServer() { await loadStored(); derive(); render(); }
 
+// ------------------------------------------------------------ KI wählen (Start und Einstellungen)
+const KIS = [
+  { style: 'codex-cli', name: 'ChatGPT', with: 'mit deinem ChatGPT-Konto', logo: '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>' },
+  { style: 'claude-cli', name: 'Claude', with: 'mit deinem Claude-Abo', logo: '<svg viewBox="0 0 24 24" fill="#D97757" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg>' },
+  { style: 'gemini-cli', name: 'Gemini', with: 'mit deinem Google-Konto, ab 18 Jahren', logo: '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><path id="gem" d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"/><linearGradient gradientUnits="userSpaceOnUse" id="gem1" x1="7" x2="11" y1="15.5" y2="12"><stop stop-color="#08B962"/><stop offset="1" stop-color="#08B962" stop-opacity="0"/></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="gem2" x1="8" x2="11.5" y1="5.5" y2="11"><stop stop-color="#F94543"/><stop offset="1" stop-color="#F94543" stop-opacity="0"/></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="gem3" x1="3.5" x2="17.5" y1="13.5" y2="12"><stop stop-color="#FABC12"/><stop offset=".46" stop-color="#FABC12" stop-opacity="0"/></linearGradient></defs><use href="#gem" fill="#3186FF"/><use href="#gem" fill="url(#gem1)"/><use href="#gem" fill="url(#gem2)"/><use href="#gem" fill="url(#gem3)"/></svg>' }
+];
+const KI = { job: null, run: 0 }; // job: state of the setup on the server, see web/lib/ki.ts
+function kiHtml() {
+  const ai = (srv() || {}).ai || {}, j = KI.job, k = j && KIS.find(x => x.style === j.style);
+  if (j && !j.error) {
+    const [title, text] = { pruefen: [`${k.name} wird geprüft …`, ''],
+      installieren: [`${k.name} wird eingerichtet …`, 'Laufwerk installiert das offizielle Programm des Anbieters. Das kann ein paar Minuten dauern.'],
+      anmelden: ['Im Browser anmelden', `Melde dich dort bei ${k.name} an und bestätige den Zugriff. Hier geht es dann von selbst weiter.`] }[j.step];
+    return `<div class="stack" role="status"><div class="row" style="gap:10px"><span class="ki-logo">${k.logo}</span><b>${title}</b><span class="spin"></span></div>
+      ${text ? `<p class="small ink2">${text}</p>` : ''}${/^https:/.test(j.url) ? `<p class="small"><a href="${esc(j.url)}" target="_blank" rel="noopener">Kein Browser geöffnet? Anmeldeseite öffnen</a></p>` : ''}
+      <div class="row"><button class="btn ghost" data-act="ki-cancel">Abbrechen</button></div></div>`;
+  }
+  const own = ai.active && !KIS.some(x => x.style === ai.style);
+  return `<div class="kis">${KIS.map(x => { const on = ai.active && ai.style === x.style; return `<button class="ki" data-act="ki" data-style="${x.style}" aria-pressed="${on}"><span class="ki-logo">${x.logo}</span><span class="ki-t"><b>${x.name}</b><span class="small muted">${x.with}</span></span>${on ? '<span class="pill good">ausgewählt</span>' : ''}</button>`; }).join('')}</div>
+    ${j ? `<div class="note warn stack" style="gap:6px" role="alert"><span>${esc(j.error)}</span><details><summary class="small">Von Hand einrichten</summary><p class="small">Diese Zeilen nacheinander im Programm ${/Win/.test(navigator.platform) ? 'PowerShell' : 'Terminal'} eingeben, danach hier noch einmal auswählen:</p>${j.manual.map(c => `<p><code class="kbd">${esc(c)}</code></p>`).join('')}</details></div>` : ''}
+    ${own ? `<p class="small muted">Gerade verbunden: ${esc(ai.model)} (${esc(ai.host)}) aus der Einstellungsdatei.</p>` : ''}
+    <p class="small muted">Die Anmeldung läuft auf der Seite des Anbieters, dein Passwort bekommt Laufwerk nicht. Fehlt das offizielle Programm dafür (Codex, Claude Code oder Antigravity CLI), installiert Laufwerk es.</p>
+    ${START ? '<div class="row"><button class="btn" data-act="ki-none">Ohne KI nutzen oder später einrichten</button></div>' : ai.active ? '<div class="row"><button class="btn ghost" data-act="ki-none">KI trennen</button></div>' : ''}`;
+}
+async function kiSend(style) { return (await api('/api/ki', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ style }) })).job; }
+async function kiChanged() {
+  await refreshMe(); CAP.sample = await window.claude.use('sample'); CAP.tools = !!CAP.sample;
+  if (START && START.step === 1) startIntervals(); else render();
+}
+async function kiPick(style) {
+  const run = ++KI.run, name = KIS.find(x => x.style === style).name;
+  KI.job = { style, step: 'pruefen', url: '', error: '', manual: [] }; render();
+  try {
+    let job = await kiSend(style);
+    while (job && !job.error) {
+      await new Promise(r => setTimeout(r, 700));
+      if (run !== KI.run) return; // cancelled
+      job = (await api('/api/ki')).job;
+      if (run !== KI.run) return;
+      if (job && JSON.stringify(job) !== JSON.stringify(KI.job)) { KI.job = job; render(); }
+    }
+    if (job) { KI.job = job; render(); return; }
+    KI.job = null; await kiChanged(); toast(`${name} ist verbunden`);
+  } catch (e) { if (run === KI.run) { KI.job = { style, error: e.message, manual: [] }; render(); } }
+}
+async function kiStop(none) {
+  KI.run++; KI.job = null;
+  try { if (none) { await kiSend('keine'); await kiChanged(); } else { render(); await api('/api/ki', { method: 'DELETE' }); } } catch (e) { toast(e.message); }
+}
+
+// ------------------------------------------------------------ erster Start: drei Schritte statt der Oberfläche
+let START = null; // { step: 1 KI, 2 Intervals.icu, 3 Profil }; profile.start = 'offen' until all are done
+function startNeeded() {
+  const p = S.profile, c = (srv() || {}).connections || {};
+  return p.start ? p.start === 'offen' : !c.quelle && !S.activities.length && !(p.efforts || []).length && !p.age && !plannedDays().length && !S.chats.some(x => x.items.length);
+}
+function openStart() {
+  const { ai, connections: c } = srv();
+  START = { step: !ai.chosen ? 1 : !c.quelle ? 2 : 3 };
+  if (!S.profile.start) { S.profile.start = 'offen'; save('profile'); }
+  render();
+}
+/** Step 2 opens the registration in the browser; the link in the text helps when a browser blocks that */
+function startIntervals() {
+  if (srv().connections.quelle) START.step = 3;
+  else { START.step = 2; window.open('https://intervals.icu/signup', '_blank', 'noopener'); }
+  render();
+}
+function renderStart() {
+  const n = START.step, key = JSON.stringify([n, n === 1 && [KI.job, srv().ai], n === 2 && GMC]);
+  if (START.key === key) return; // keeps what is being typed
+  START.key = key;
+  const steps = [
+    ['KI verbinden', 'Dein Coach, der auch die Trainingspläne schreibt.', () => kiHtml()],
+    ['Intervals.icu verbinden', 'Bringt deine Läufe hierher und Workouts auf deine Uhr.', () => `<p class="small ink2">Die Registrierung öffnet sich in deinem Browser. Falls nicht: <a href="https://intervals.icu/signup" target="_blank" rel="noopener">Seite öffnen</a></p>${gmConnectHtml()}<div class="row"><button class="btn ghost" data-act="start-skip">Später verbinden</button></div>`],
+    ['Dein Profil', 'Damit Coach und Pläne zu dir passen.', () => `<p class="small ink2">Was du nicht weißt, lässt du leer. Alles lässt sich später in den Einstellungen ändern.</p>${profileFields('q')}<p class="small muted">Liefert deine Uhr eigene Werte für Max-HF und Ruhe-HF, gelten diese.</p><div class="row"><button class="btn primary" data-act="start-done">Fertig</button></div>`]
+  ];
+  $('#start').innerHTML = `<div class="start-in">${BRAND}<div class="stack" style="gap:6px;justify-items:center;text-align:center"><h1>Willkommen bei Laufwerk</h1><p class="ink2">In drei Schritten bist du startklar.</p></div>
+    <ol class="start-steps">${steps.map(([title, text, body], i) => { const st = i + 1 < n ? 'done' : i + 1 > n ? 'later' : 'now';
+      return `<li class="card start-step ${st}"${st === 'now' ? ' aria-current="step"' : ''}><span class="start-n">${i + 1}</span><h2>${title}</h2>${st === 'now' ? body() : `<p class="small">${st === 'later' ? text : [srv().ai.active, srv().connections.quelle][i] ? 'Erledigt' : 'Übersprungen, geht später in den Einstellungen'}</p>`}</li>`; }).join('')}</ol></div>`;
+  const f = $('#start .now input, #start .now button'); if (f && n > 1) f.focus({ preventScroll: true });
+}
+const BRAND = '<div class="brand"><span class="lane" aria-hidden="true"></span><b>Laufwerk</b></div>';
+function startDone() {
+  document.activeElement.blur(); // a half-typed field still saves
+  S.profile.start = 'fertig'; save('profile');
+  $('#start').innerHTML = `<div class="start-go" role="status"><svg viewBox="0 0 240 130" aria-hidden="true">${[0, 1, 2].map(i => `<rect x="${8 + i * 13}" y="${8 + i * 13}" width="${224 - i * 26}" height="${114 - i * 26}" rx="${57 - i * 13}" pathLength="1" style="animation-delay:${i * .18}s"/>`).join('')}</svg><h2>${S.profile.name ? `Los geht’s, ${esc(S.profile.name)}` : 'Los geht’s'}</h2></div>`;
+  setTimeout(() => { S.tab = 'heute'; closeStart(true); }, 2200);
+}
+/** Shows the normal interface; until then it is covered and not reachable by keyboard */
+function closeStart(fade) {
+  const el = $('#start'); START = null; $$('.top,.shell,#coach-fab').forEach(x => { x.inert = false; });
+  render(); window.scrollTo(0, 0);
+  if (!fade) { el.hidden = true; return; }
+  el.classList.add('weg'); setTimeout(() => { el.hidden = true; el.innerHTML = ''; }, 500);
+}
+
 // Datenquelle Intervals.icu (verbindet Garmin, Coros, Polar, Suunto …): busy = false | 'down' | 'up'
-const GM = { busy: false };
+const GM = { busy: false, tried: 0 };
 function gmButtons() {
   const box = $('#gm-btns'); const sv = srv();
   if (!box) return;
@@ -1142,16 +1257,16 @@ function gmButtons() {
 // Verbinden: Athleten-ID und API-Schlüssel gehen einmal an den Server und werden nur dort gespeichert
 const GMC = { busy: false, err: '' };
 function gmConnectHtml() {
-  return `<div class="stack"><b>Intervals.icu verbinden</b>
+  return `<div class="stack">${START ? '' : '<b>Intervals.icu verbinden</b>'}
     <ol class="small muted" style="margin:0;padding-left:18px">
-      <li>Kostenloses Konto bei <a href="https://intervals.icu" target="_blank" rel="noopener">intervals.icu</a> anlegen.</li>
+      <li>Kostenloses Konto bei <a href="https://intervals.icu/signup" target="_blank" rel="noopener">intervals.icu</a> anlegen.</li>
       <li>Dort unter Einstellungen → Verbindungen deine Uhr verbinden (Garmin, Coros, Polar, Suunto …; Strava-Aktivitäten gibt Intervals.icu nicht weiter), für Workouts auf der Uhr „Geplante Trainingseinheiten hochladen“ aktivieren.</li>
       <li>In den <a href="https://intervals.icu/settings" target="_blank" rel="noopener">Einstellungen</a> ganz unten unter „Developer Settings“ einen API-Schlüssel erzeugen und hier eintragen.</li>
     </ol>
     <input id="gmc-key" type="password" placeholder="API-Schlüssel" autocomplete="off" aria-label="API-Schlüssel">
     <button class="btn primary" style="justify-self:start;align-self:start" data-act="gm-connect" ${GMC.busy ? 'disabled' : ''}>${GMC.busy ? '<span class="spin"></span> prüft …' : 'Verbinden'}</button>${GMC.err ? `<p class="small" style="color:var(--bad)">${esc(GMC.err)}</p>` : ''}</div>`;
 }
-async function refreshMe() { const me = await (await fetch('/api/me')).json(); Object.assign(srv(), { connections: me.connections }); }
+async function refreshMe() { const me = await (await fetch('/api/me')).json(); Object.assign(srv(), { connections: me.connections, ai: me.ai }); }
 async function gmConnect() {
   if (GMC.busy) return;
   const body = { athleteId: '0', key: ($('#gmc-key') || {}).value }; // 0 = Athlet des Schlüssels
@@ -1161,7 +1276,7 @@ async function gmConnect() {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Fehler');
     await refreshMe(); GMC.busy = false; gmButtons(); toast('Intervals.icu verbunden' + (j.name ? ': ' + j.name : ''));
-    if (!S.profile.age && !S.profile.heightCm && !S.profile.weightKg) openProfileForm();
+    if (START) START.step = 3;
     return gmSync();
   } catch (e) { GMC.err = e.message; }
   GMC.busy = false; render();
@@ -1171,27 +1286,44 @@ async function gmDisconnect() {
   await fetch('/api/quelle/verbinden', { method: 'DELETE' });
   await refreshMe(); gmButtons(); render(); toast('Intervals.icu getrennt');
 }
+/** Beim Öffnen und bei der Rückkehr zum Fenster: neue Läufe holen, ohne zu stören und ohne etwas zu senden */
+async function autoLoad() {
+  const c = (srv() || {}).connections || {};
+  if (START || !S.booted || !c.quelle || GM.busy || Date.now() - GM.tried < 15 * 60000 || Date.now() - Date.parse(c.quelleLastSync || 0) < 15 * 60000) return;
+  GM.tried = Date.now(); GM.busy = 'down'; gmButtons();
+  try {
+    const j = await api('/api/quelle/laden', { method: 'POST' });
+    if (!j.syncError) c.quelleLastSync = new Date().toISOString();
+    if (j.added || j.updated) await reloadFromServer();
+    if (j.added) toast(j.added === 1 ? 'Eine neue Aktivität geladen' : `${j.added} neue Aktivitäten geladen`);
+    else if (j.syncError) toast('Intervals.icu: ' + j.syncError);
+  } catch (e) { toast('Intervals.icu: ' + e.message); }
+  finally { GM.busy = false; gmButtons(); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) autoLoad(); });
+window.addEventListener('focus', autoLoad);
 /** Ein Klick: neue Aktivitäten holen, dann geplante Einheiten (14 Tage) als Workouts an Intervals.icu senden, von dort gehen sie an die Uhr */
 async function gmSync() {
   if (GM.busy) return;
   GM.busy = 'down'; S.syncing = true; gmButtons(); render();
   const msgs = [];
   try {
-    const r = await fetch('/api/quelle/laden', { method: 'POST' }); const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'Laden fehlgeschlagen');
-    srv().connections.quelleLastSync = new Date().toISOString();
-    msgs.push(j.added ? `${j.added} neue Aktivitäten` : 'keine neuen Aktivitäten');
-    if (j.syncError) msgs.push('Download unvollständig: ' + j.syncError);
+    const j = await api('/api/quelle/laden', { method: 'POST' });
+    if (!j.syncError) srv().connections.quelleLastSync = new Date().toISOString();
+    msgs.push(j.added === 1 ? 'eine neue Aktivität' : j.added ? `${j.added} neue Aktivitäten` : 'keine neuen Aktivitäten');
+    if (j.updated) msgs.push(`${j.updated} aktualisiert`);
+    if (j.hidden) msgs.push(`${j.hidden} aus Strava gibt Intervals.icu nicht weiter`);
+    if (j.syncError) msgs.push('noch unvollständig, bitte später erneut synchronisieren: ' + j.syncError);
+    if (j.metricsError) msgs.push('Leistungswerte nicht geladen: ' + j.metricsError);
     S.syncing = false; await reloadFromServer();
-    if (S.plan) {
-      GM.busy = 'up'; gmButtons();
-      const u = await fetch('/api/quelle/plan', { method: 'POST' }); const k = await u.json();
-      if (!u.ok) throw new Error(k.error || 'Senden fehlgeschlagen');
-      srv().connections.quelleLastUpload = new Date().toISOString();
-      const err = (k.errors || []).length;
-      msgs.push(k.created || k.deleted ? `${k.created} Workouts gesendet${k.deleted ? `, ${k.deleted} entfernt` : ''}` : 'Plan aktuell');
-      if (err) msgs.push(`${err} Einheit(en) nicht übertragbar: ${k.errors.map(x => x.date + ' ' + x.error).join('; ')}`);
-    }
+    // also with nothing planned: sessions deleted here disappear there
+    GM.busy = 'up'; gmButtons();
+    await planWritten();
+    const k = await api('/api/quelle/plan', { method: 'POST' });
+    srv().connections.quelleLastUpload = new Date().toISOString();
+    const err = (k.errors || []).length;
+    msgs.push(k.created || k.deleted ? `${k.created} Workouts gesendet${k.deleted ? `, ${k.deleted} entfernt` : ''}` : plannedDays().some(d => d.date >= TODAY) ? 'Einheiten aktuell' : 'nichts zu senden');
+    if (err) msgs.push(`${err} Einheit(en) nicht übertragbar: ${k.errors.map(x => x.date + ' ' + x.error).join('; ')}`);
     toast('Intervals.icu: ' + msgs.join(' · '));
   } catch (e) { toast('Intervals.icu: ' + (msgs.length ? msgs.join(' · ') + ' · ' : '') + e.message); }
   finally { GM.busy = false; S.syncing = false; gmButtons(); render(); }
@@ -1212,6 +1344,7 @@ function distFrom(sel, km) { return sel === 'custom' ? (parseFloat(String(km).re
 
 // ------------------------------------------------------------ render & events
 function render() {
+  if (START) return renderStart();
   const main = $('#main');
   $$('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === S.tab)));
   const v = S.tab === 'heute' ? viewHeute() : S.tab === 'kalender' ? viewKalender() : S.tab === 'plan' ? viewPlan() : viewDaten();
@@ -1238,16 +1371,15 @@ document.addEventListener('click', e => {
   if (el.classList.contains('tab')) { S.tab = el.dataset.tab; SHEET = null; openCoach(false); renderSheet(); render(); window.scrollTo(0, 0); return; }
   const act = el.dataset.act;
   // overlay backdrop closes only on direct backdrop click
-  if ((act === 'close-sheet' || act === 'close-ck' || act === 'close-act' || act === 'close-pf') && e.target !== el) return;
+  if ((act === 'close-sheet' || act === 'close-ck' || act === 'close-act') && e.target !== el) return;
   switch (act) {
     case 'coach-open': openCoach(); { const i = $('#c-input'); if (i) i.focus({ preventScroll: true }); } break;
     case 'coach-close': openCoach(false); break;
     case 'goto': S.tab = el.dataset.tab; SHEET = null; CK = null; openCoach(false); renderSheet(); render(); window.scrollTo(0, 0); break;
-    case 'open-day': if (S.plan) openDay(el.dataset.date); break;
+    case 'open-day': openDay(el.dataset.date); break;
     case 'close-sheet': case 'close-sheet-btn': SHEET = null; renderSheet(); break;
     case 'checkin': openCheckin(); break;
     case 'close-ck': case 'close-ck-btn': CK = null; renderCheckin(); break;
-    case 'close-pf': case 'close-pf-btn': closeProfileForm(); break;
     case 'save-ck': saveCheckin(); render(); toast('Check-in gespeichert'); break;
     case 'save-ck-coach': {
       const c = saveCheckin(); const r = E.readiness(c, S.derived.metrics, S.profile.restHR);
@@ -1265,16 +1397,17 @@ document.addEventListener('click', e => {
     case 'toggle-past': W.showPast = !W.showPast; render(); break;
     case 'export-plan': exportDays(null, `laufwerk-${E.safeName(S.plan.goal.name)}-plan.zip`); break;
     case 'export-week': { const n = Number(el.dataset.week); exportDays((d, w) => w.index === n, `laufwerk-woche-${n}.zip`); break; }
-    case 'export-day': { const dt = SHEET.date; exportDays(d => d.date === dt, `laufwerk-${dt}.zip`); break; }
+    case 'export-day': { const dt = SHEET.date; exportDays(d => d.date === dt, `laufwerk-${dt}.zip`, { id: 'einheit', rpPace: rpPace(), weeks: [{ days: [plannedOn(dt).day] }] }); break; }
     case 'save-day': try { setWorkout(SHEET.date, { title: SHEET.title, dsl: SHEET.dsl, notes: SHEET.notes, type: SHEET.type }); save('plan'); render(); renderSheet(); toast('Einheit gespeichert'); } catch (err) { toast(err.message); } break;
     case 'move-day': try { const r = moveWorkout(SHEET.date, SHEET.moveTo); SHEET.date = SHEET.moveTo; SHEET.moveTo = ''; save('plan'); render(); renderSheet(); toast('Einheit ' + r); } catch (err) { toast(err.message); } break;
     case 'del-day': SHEET.confirmDel = true; renderSheet(); break;
     case 'del-day-no': SHEET.confirmDel = false; renderSheet(); break;
-    case 'del-day-yes': try { removeWorkout(SHEET.date); SHEET = null; renderSheet(); save('plan'); render(); toast('Ruhetag eingetragen'); } catch (err) { toast(err.message); } break;
+    case 'del-day-yes': try { removeWorkout(SHEET.date); SHEET = null; renderSheet(); save('plan'); render(); toast('Einheit entfernt'); } catch (err) { toast(err.message); } break;
     case 'coach-send': { const i = $('#c-input'); const v = i.value; i.value = ''; coachSend(v); break; }
     case 'week-review': startWeekReview(); break;
+    case 'coach-workout': openChat(null); coachInput('Leg mir eine einzelne Einheit an: '); break;
     case 'day-coach': {
-      const { day } = E.planDayByDate(S.plan, SHEET.date);
+      const { day } = plannedOn(SHEET.date);
       SHEET = null; renderSheet(); openChat(null);
       coachInput(`Ändere die Einheit am ${fmtDate(day.date, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })} („${day.title}“): `); break;
     }
@@ -1285,7 +1418,7 @@ document.addEventListener('click', e => {
     case 'gm-connect': gmConnect(); break;
     case 'gm-disconnect': gmDisconnect(); break;
     case 'chat-del-yes': S.confirmChatDel = false; S.chats = S.chats.filter(c => c.id !== S.chatId); openChat(null); save('chat'); render(); toast('Chat gelöscht'); break;
-    case 'undo-plan': if (S.planUndo) { S.plan = JSON.parse(S.planUndo); S.planUndo = null; save('plan'); render(); toast('Planänderungen zurückgenommen'); } break;
+    case 'undo-plan': if (S.planUndo) { Object.assign(S, JSON.parse(S.planUndo)); S.planUndo = null; save('plan'); render(); toast('Änderungen zurückgenommen'); } break;
     case 'pb-accept': { const c = pbList().find(x => x.act === el.dataset.k); if (c) pbTake(c.act, c.distance, c.time); break; }
     case 'pb-edit': { const c = pbList().find(x => x.act === el.dataset.k); if (c) { PB = { k: c.act, km: String(c.distance / 1000).replace('.', ','), time: E.fmtTime(c.time), date: c.date }; render(); } break; }
     case 'pb-cancel': PB = null; render(); break;
@@ -1328,13 +1461,18 @@ document.addEventListener('click', e => {
     }
     case 'avail-reset': S.profile.availability = null; save('profile'); render(); break;
     case 'gm-sync': gmSync(); break;
+    case 'ki': kiPick(el.dataset.style); break;
+    case 'ki-cancel': kiStop(); break;
+    case 'ki-none': kiStop(true); break;
+    case 'start-skip': START.step = 3; render(); break;
+    case 'start-done': startDone(); break;
     case 'cal-prev': CAL.month = shiftMonth(CAL.month, -1); render(); break;
     case 'cal-next': CAL.month = shiftMonth(CAL.month, 1); render(); break;
     case 'cal-today': CAL.month = TODAY.slice(0, 7); render(); break;
     case 'wipe': confirmWipe = true; render(); break;
     case 'wipe-no': confirmWipe = false; render(); break;
     case 'wipe-yes':
-      confirmWipe = false; S.activities = []; S.plan = null; S.vorlage = null; S.checkins = []; S.chats = []; openChat(null); S.profile = Object.assign({}, DEFAULT_PROFILE);
+      confirmWipe = false; S.activities = []; S.plan = null; S.single = { weeks: [] }; S.vorlage = null; S.checkins = []; S.chats = []; openChat(null); S.profile = Object.assign({}, DEFAULT_PROFILE);
       save(['activities', 'plan', 'vorlage', 'checkins', 'chat', 'profile', 'rueckblicke']); derive(); render(); toast('Alle Daten gelöscht'); break;
   }
 });
@@ -1385,7 +1523,6 @@ document.addEventListener('toggle', e => { if (e.target.id === 's-edit' && SHEET
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && ACT) { ACT = null; renderAct(); return; }
   if (e.key === 'Escape' && (SHEET || CK)) { SHEET = null; CK = null; renderSheet(); renderCheckin(); }
-  else if (e.key === 'Escape' && $('#pf')) closeProfileForm();
   else if (e.key === 'Escape') openCoach(false);
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'c-input') { e.preventDefault(); const v = e.target.value; e.target.value = ''; coachSend(v); }
 });
@@ -1399,12 +1536,13 @@ $$('.tab').forEach(t => t.addEventListener('keydown', e => {
   const hash = (location.hash || '').slice(1);
   if (['heute', 'kalender', 'plan', 'coach', 'daten', 'einstellungen'].includes(hash)) S.tab = hash === 'einstellungen' ? 'daten' : hash === 'coach' ? 'heute' : hash;
   new ResizeObserver(([x]) => document.documentElement.style.setProperty('--top', x.target.offsetHeight + 'px')).observe($('.top'));
-  derive(); render(); if (hash === 'coach') openCoach();
-  initCapabilities().then(loadStored).then(found => {
-    if (found) derive();
-    S.booted = true; render();
+  $$('.top,.shell,#coach-fab').forEach(x => { x.inert = true; }); // the start screen covers it until everything is loaded
+  derive();
+  initCapabilities().then(loadStored).then(() => {
+    derive(); S.booted = true;
+    if (startNeeded()) openStart(); else { closeStart(); if (hash === 'coach') openCoach(); autoLoad(); }
     setSync('synchronisiert');
-  }).catch(err => { console.warn(err); setSync('Server nicht erreichbar'); toast('Laufwerk-Server nicht erreichbar – Seite neu laden, wenn er läuft.'); });
+  }).catch(err => { console.warn(err); closeStart(); setSync('Server nicht erreichbar'); toast('Laufwerk-Server nicht erreichbar – Seite neu laden, wenn er läuft.'); });
 })();
 
 })();

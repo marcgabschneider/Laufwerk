@@ -11,7 +11,7 @@
     "start": "npm run server && electron .",
     "dmg": "npm run server && electron-builder --mac dmg --arm64 --x64 --publish never",
     "exe": "npm run server && electron-builder --win nsis --x64 --publish never",
-    "test": "node --test test/einrichten.test.js && node test/start.mjs"
+    "test": "node test/start.mjs"
   },
   "devDependencies": {
     "electron": "^45.8.2",
@@ -19,7 +19,7 @@
   },
   "build": {
     "appId": "de.laufwerk.app",
-    "files": ["main.js", "einrichten.js", "einrichten.html"],
+    "files": ["main.js"],
     "afterPack": "./server-kopieren.js",
     "artifactName": "${productName}-${os}-${arch}.${ext}",
     "directories": { "output": "dist" },

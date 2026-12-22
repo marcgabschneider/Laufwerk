@@ -101,3 +101,17 @@ test('weekly review: plan section covers last and current week, the latest revie
   assert.equal(fs.readdirSync(S.vaultPath('Rückblicke')).length, 0);
   assert.ok(S.DOC_NAMES.test('rueckblick-' + mon) && !S.DOC_NAMES.test('rueckblick-../x'));
 }));
+
+test('single sessions without a plan reach the coach', async () => {
+  const { retrieve } = await import('../lib/rag');
+  await S.runAs('solo', async () => {
+    const date = E.isoDate(E.addDays(new Date(), 2));
+    S.setDoc('einheiten', { days: [{ date, dow: E.dowMon(date), type: 'quality', title: 'Schwellenlauf', dsl: 'WU 15min Z2; 20min 4:10-4:20; CD 10min Z1', notes: '', estKm: 10, estMin: 50 }] });
+    rebuildKnowledge();
+    assert.equal(S.getDoc('einheiten').days[0].title, 'Schwellenlauf', 'the text of the note keeps the data');
+    const { context } = await retrieve('Was steht an?', 'coach');
+    assert.match(context, new RegExp(`Nächste 14 Tage[^]*${date} \\(.., einzelne Einheit\\): \\*\\*Schwellenlauf`));
+    S.deleteDoc('einheiten'); rebuildKnowledge();
+    assert.doesNotMatch((await retrieve('Was steht an?', 'coach')).context, /Schwellenlauf/);
+  });
+});

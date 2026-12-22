@@ -1,10 +1,10 @@
-# Installiert Claude Code und Codex so, wie es die App beim ersten Start tut
+# Installiert die Programme hinter ChatGPT, Claude und Gemini so, wie es die App beim ersten Start tut
 name: KI-Einrichtung
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['desktop/einrichten.js', '.github/workflows/ki-einrichtung.yml']
+    paths: ['web/lib/ki.ts', '.github/workflows/ki-einrichtung.yml']
 permissions:
   contents: read
 jobs:
@@ -13,15 +13,22 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        ki: [claude-cli, codex-cli]
+        ki: [claude-cli, codex-cli, gemini-cli]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
       - shell: bash
-        working-directory: desktop
+        working-directory: web
         run: |
-          node -e "
-          const e = require('./einrichten'), s = '${{ matrix.ki }}';
-          e.install(s).then(async () => console.log('::notice::' + e.toolPath(s) + ' angemeldet: ' + await e.ready(s)))
-            .catch(x => { console.log('::error::' + x.message.replace(/\r/g, '').replace(/%/g, '%25').replace(/\n/g, '%0A')); process.exitCode = 1; });"
+          cat > ki-probe.mts <<'E'
+          const e = await import('./lib/ki'), s = process.argv[2] as any;
+          try { await e.install(s); console.log('::notice::' + e.toolPath(s) + ' angemeldet: ' + await e.ready(s)); }
+          catch (x: any) { console.log('::error::' + x.message.replace(/\r/g, '').replace(/%/g, '%25').replace(/\n/g, '%0A')); process.exitCode = 1; }
+          E
+          npx tsx ki-probe.mts ${{ matrix.ki }}
