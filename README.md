@@ -6,14 +6,14 @@ Es basiert auf Next.js und Electron. Die Trainingsdaten kommen kostenlos über [
 
 ## Starten
 
-Braucht [Node.js](https://nodejs.org) ab Version 20.
+**[App für Mac und Windows herunterladen](https://github.com/marcgabschneider/Laufwerk/releases/latest)**, öffnen, KI wählen und den API-Schlüssel von Intervals.icu eintragen.
+
+Oder aus dem Quellcode, mit [Node.js](https://nodejs.org) ab Version 20:
 
 ```bash
 git clone https://github.com/marcgabschneider/Laufwerk.git
 cd Laufwerk/web && npm install
 cd ../desktop && npm install && npm start
 ```
-
-Beim ersten Start wählst du deine KI und trägst deinen API-Schlüssel von Intervals.icu ein. Eine fertige App baust du in `desktop/` mit `npm run exe` (Windows) oder `npm run dmg` (Mac).
 
 [MIT](LICENSE) · kein offizielles Produkt von Garmin oder Intervals.icu · keine medizinische Beratung

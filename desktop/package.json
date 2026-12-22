@@ -21,7 +21,7 @@
     "appId": "de.laufwerk.app",
     "files": ["main.js", "einrichten.js", "einrichten.html"],
     "afterPack": "./server-kopieren.js",
-    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "artifactName": "${productName}-${os}-${arch}.${ext}",
     "directories": { "output": "dist" },
     "mac": {
       "category": "public.app-category.healthcare-fitness",
