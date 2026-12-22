@@ -1,7 +1,6 @@
 # Abhängigkeiten, Build, Laufzeit
 node_modules/
 .next/
-.runtime/
 web/lib/ui/
 web/lib/runengine.js
 web/next-env.d.ts
@@ -22,7 +21,6 @@ web/data/
 .vscode/
 .idea/
 *.zip
-!web/app/api/vault.zip/
 
 # Mac-App
 web/.next-desktop/

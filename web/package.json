@@ -2,7 +2,7 @@
   "name": "laufwerk",
   "version": "0.1.0",
   "private": true,
-  "description": "Laufwerk – lokales Lauf-Dashboard mit Garmin-Anbindung und KI-Coach",
+  "description": "Laufwerk – lokales Lauf-Dashboard mit KI-Coach",
   "scripts": {
     "ui": "node scripts/build-ui.mjs",
     "nutzer": "tsx scripts/nutzer.ts",

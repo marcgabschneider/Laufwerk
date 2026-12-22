@@ -4,7 +4,7 @@ import { NextRequest } from 'next/server';
 import { sessionOf } from '@/lib/auth';
 import { loginPage } from '@/lib/loginpage';
 
-// Serves the Laufwerk UI (built by `npm run ui` from ../artifact).
+// Serves the Laufwerk UI (built by `npm run ui` from ../frontend and ../engine).
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
