@@ -1504,19 +1504,31 @@ document.addEventListener('input', e => {
   if (t.dataset.hi != null) HI[t.dataset.hi] = t.value;
   if (t.dataset.ck != null && CK) { CK[t.dataset.ck] = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value; const o = $('#ckv-' + t.dataset.ck); if (o) o.textContent = t.value; }
 });
+// Leaving a field fires `change` while the mouse is still down on the next button: redrawing right then would replace
+// that button and lose the click. So the redraw waits for the click and puts the focus back where it was.
+let pressed = false, redraw = null;
+function afterClick(draw) {
+  redraw = () => {
+    redraw = null; const id = (document.activeElement || {}).id; draw();
+    const el = id && document.getElementById(id); if (el && el !== document.activeElement) el.focus({ preventScroll: true });
+  };
+  if (!pressed) setTimeout(() => redraw && redraw());
+}
+document.addEventListener('pointerdown', () => { pressed = true; }, true);
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { pressed = false; setTimeout(() => redraw && redraw()); }, true));
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'chat-pick') { if (!S.coachBusy) { S.confirmChatDel = false; openChat(t.value); save('chat'); renderCoach(); scrollChat(); } return; }
   if (t.id === 'imp-file') { handleFiles(Array.from(t.files || [])); t.value = ''; return; }
-  if (t.dataset.w != null && (t.tagName === 'SELECT' || t.type === 'date' || t.dataset.w === 'target' || t.dataset.w === 'wish')) render();
-  if (t.dataset.s != null && SHEET && (t.dataset.s === 'dsl' || t.dataset.s === 'moveTo' || t.dataset.s === 'type')) renderSheet();
-  if ((t.dataset.ef != null || t.dataset.hi != null) && t.tagName === 'SELECT') render();
+  if (t.dataset.w != null && (t.tagName === 'SELECT' || t.type === 'date' || t.dataset.w === 'target' || t.dataset.w === 'wish')) afterClick(render);
+  if (t.dataset.s != null && SHEET && (t.dataset.s === 'dsl' || t.dataset.s === 'moveTo' || t.dataset.s === 'type')) afterClick(renderSheet);
+  if ((t.dataset.ef != null || t.dataset.hi != null) && t.tagName === 'SELECT') afterClick(render);
   if (t.dataset.p != null) {
     const k = t.dataset.p; let v = t.value.trim();
     if (t.dataset.text) { S.profile[k] = v; save('profile'); return; }
     if (t.dataset.pace) v = v ? E.parseTime(v) : null; else if (k === 'daysPerWeek' || k === 'longRunDay') v = v === '' ? null : Number(v); else v = v ? Number(v) : null;
     if (v !== null && !isFinite(v)) { toast('Ungültiger Wert'); return; }
-    S.profile[k] = v; derive(); save('profile'); render();
+    S.profile[k] = v; derive(); save('profile'); afterClick(render);
   }
 });
 document.addEventListener('toggle', e => { if (e.target.id === 's-edit' && SHEET) SHEET.editOpen = e.target.open; }, true);

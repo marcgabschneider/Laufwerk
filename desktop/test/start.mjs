@@ -86,6 +86,12 @@ try {
   await a.ev(`document.querySelector('[data-act=pb-edit]').click(); const d = document.querySelector('#pb-date'); window.pbBefore = d.value; d.value = '2026-09-19'; d.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-act=pb-save]').click()`);
   const saved = await a.until(`(await (await fetch('/api/doc?path=data/users/local/profile')).json()).data?.profile?.efforts?.some(e => e.date === '2026-09-19')`);
   ok(saved && await a.ev(`return window.pbBefore === '2026-09-20' && !document.querySelector('[data-act=pb-edit]')`), 'best time saved with the changed date');
+  // typing a goal time and going straight to the next field or button: nothing is lost
+  await a.ev(`document.querySelector('[data-tab=plan]').click()`); await a.until(`document.querySelector('#w-target')`);
+  const press = async sel => { const [x, y] = await a.ev(`const r = document.querySelector('${sel}').getBoundingClientRect(); return [r.left + 20, r.top + 10]`); for (const type of ['mousePressed', 'mouseReleased']) { await a.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); await sleep(80); } await sleep(150); };
+  await press('#w-target'); await a.cdp('Input.insertText', { text: '45:00' }); await press('#w-name'); await a.cdp('Input.insertText', { text: 'Testlauf' });
+  ok(await a.ev(`return document.querySelector('#w-name').value === 'Testlauf' && document.querySelector('#w-target').value === '45:00'`), 'next field takes the text right away');
+  await press('#w-target'); await a.cdp('Input.insertText', { text: '0' }); await press('[data-tab=daten]'); ok(await a.ev(`return !!document.querySelector('#p-name')`), 'the click after typing counts');
   // the AI can be changed later in the settings
   await a.ev(`document.querySelector('[data-tab=daten]').click()`); ok(await a.until(`document.querySelectorAll('#main .ki').length === 3 && document.querySelector('#main .ki[data-style=claude-cli]').ariaPressed === 'true'`), 'settings show the AI');
   await a.ev(`document.querySelector('#main .ki').scrollIntoView({ block: 'center' })`); await shot(a, '7-einstellungen');
