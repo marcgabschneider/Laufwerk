@@ -125,11 +125,17 @@ export async function fetchMetrics(c: Cred) {
   // threshold_pace in m/s; Werte außerhalb 2–7 m/s wären keine Laufschwelle
   if (run.threshold_pace > 2 && run.threshold_pace < 7) m.ltSpeed = run.threshold_pace;
   if (run.max_hr) m.maxHr = run.max_hr;
-  if (a?.icu_resting_hr) m.restHr = a.icu_resting_hr;
   const today = new Date();
   const well = await icu(c, 'GET', `/athlete/{id}/wellness?oldest=${ymd(new Date(+today - 90 * 86400_000))}&newest=${ymd(today)}`);
-  const vo2 = (Array.isArray(well) ? well : []).filter((w: any) => w?.vo2max > 0).pop();
+  const days = Array.isArray(well) ? well : [];
+  const vo2 = days.filter((w: any) => w?.vo2max > 0).pop();
   if (vo2) { m.vo2max = vo2.vo2max; m.vo2maxDate = vo2.id; }
+  // Ruhe-HF: niedrigster plausibler Tageswert der letzten 30 Tage. Manche Quellen liefern Tageswerte bis 140,
+  // und Intervals.icu übernimmt den letzten davon als Einstellung; das würde Zonen und Tagesform verfälschen.
+  const plausible = (v: any) => v >= 30 && v <= 100;
+  const rhr = days.filter((w: any) => String(w?.id) >= ymd(new Date(+today - 30 * 86400_000)) && plausible(w?.restingHR)).map((w: any) => w.restingHR);
+  if (rhr.length) m.restHr = Math.min(...rhr);
+  else if (plausible(a?.icu_resting_hr)) m.restHr = a.icu_resting_hr;
   return m;
 }
 

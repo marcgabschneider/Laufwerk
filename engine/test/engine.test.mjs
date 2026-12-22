@@ -111,34 +111,59 @@ test('Garmin values replace the own estimates', () => {
   assert.equal(E.computeState(acts, {}, TODAY).vo2Source, 'vdot'); // without Garmin: own estimates
 });
 
-test('template catalog picks the plan with the closest goal time', () => {
-  assert.equal(E.TEMPLATE_CATALOG.length, 22);
-  assert.match(E.pickTemplate(21097.5, 87 * 60).url, /halbmarathon-in-125-std/); // HM 1:27 -> 1:25
-  assert.match(E.pickTemplate(10000, 41 * 60 + 10).url, /10-km-in-42-min/);        // prediction 41:10 -> 42 min
-  assert.equal(E.pickTemplate(5000, 20 * 60), null);                              // not in the catalog
-});
-
-test('template check: valid, gaps, bad notation, implausible prerequisites', () => {
-  const day = dsl => ({ dow: 1, title: 'x', dsl });
-  const ok = { weeks: [{ index: 1, days: [day('RUN 18km 4:35')] }, { index: 2, days: [day('8x(1000m 3:35, 3min Z1)')] }],
-    prerequisites: { raceDistance: 10000, raceTime: 2280, weeklyKmMin: 80, weeklyKmMax: 90, sessionsPerWeek: 6 } };
-  assert.equal(E.validateTemplate(ok), null);
-  assert.match(E.validateTemplate({ weeks: [ok.weeks[1]] }), /lückenlos/);
-  assert.match(E.validateTemplate({ weeks: [{ index: 1, days: [day('18 km locker')] }] }), /Woche 1/);
-  assert.match(E.validateTemplate({ ...ok, prerequisites: { raceDistance: 10000, raceTime: 38 } }), /Wettkampfzeit/);
-  assert.match(E.validateTemplate(null), /ohne Wochen/);
-});
-
-test('prerequisites: met performance, missed volume with need and have', () => {
-  const state = { perf: { cs: 4.44, dPrime: 151 }, efforts: [{ distance: 10000, time: 2214, source: 'garmin' }], metrics: { kmWeekAvg4: 40, kmWeekAvg12: 45 } };
-  const pre = { raceDistance: 10000, raceTime: 38 * 60, weeklyKmMin: 80, weeklyKmMax: 90, sessionsPerWeek: 6 };
-  assert.deepEqual(E.checkPrerequisites(pre, state, { daysPerWeek: 6 }), [{ what: 'Wochenumfang', need: '80–90 km/Woche', have: '45 km/Woche' }]);
-  assert.equal(E.checkPrerequisites(pre, state, { daysPerWeek: 4 }).length, 2);
-  assert.deepEqual(E.checkPrerequisites({ raceDistance: 10000, raceTime: 2100 }, state, {}).map(x => x.have), ['Prognose 36:54']);
-});
-
 test('template week mapping: build-up when longer, later entry when shorter', () => {
   assert.deepEqual(E.templateWeekMap(16, 12), { buildWeeks: 4, fromWeek: 1 });
   assert.deepEqual(E.templateWeekMap(3, 12), { buildWeeks: 0, fromWeek: 10 });
   assert.deepEqual(E.templateWeekMap(12, 12), { buildWeeks: 0, fromWeek: 1 });
+});
+
+test('race times: h:mm for long distances, mm:ss for short ones', () => {
+  assert.equal(E.parseRaceTime('2:55', 42195), 2 * 3600 + 55 * 60);
+  assert.equal(E.parseRaceTime('1:25', 21097.5), 3600 + 25 * 60);
+  assert.equal(E.parseRaceTime('38:00', 10000), 38 * 60);
+  assert.equal(E.parseRaceTime('19:30', 5000), 19 * 60 + 30);
+  assert.equal(E.parseRaceTime('2:55:00', 42195), 2 * 3600 + 55 * 60);
+});
+
+test('training base: full weeks only, half of the old level after a long break, null without runs', () => {
+  const run = (date, km) => ({ sport: 'run', date, distance: km * 1000, duration: km * 300 });
+  const weeks = (from, n, km) => Array.from({ length: n }, (_, i) => run(E.isoDate(E.addDays(from, i * 7)), km));
+  const b = E.trainingBase([...weeks('2026-11-24', 4, 20), run('2026-12-22', 3)], '2026-12-22');
+  assert.deepEqual([b.weekKm, b.provenKm, b.longestKm], [20, 20, 20]);
+  const pause = E.trainingBase(weeks('2026-08-04', 8, 30), '2026-12-22');
+  assert.deepEqual([pause.weekKm, pause.longestKm, pause.runs.length], [15, 15, 0]);
+  assert.equal(E.trainingBase([], '2026-12-22'), null);
+});
+
+test('no run under the minimum: easy runs get longer, short intervals get warm-up and cool-down', () => {
+  const kmOf = dsl => E.estimateWorkout(dsl, null, 242).distanceM / 1000;
+  assert.equal(E.fillShort('6x(300m 3:07, 1min Z1)', 8, false, kmOf), 'WU 3km Z2; 6x(300m 3:07, 1min Z1); CD 3km Z1');
+  assert.equal(E.fillShort('RUN 30min Z2', 8, true, kmOf), 'RUN 8km Z2');
+});
+
+test('volume frame: fast up to the known volume, slower beyond, every 4th week relief', () => {
+  assert.deepEqual(E.volumeFrame({ weekKm: 37, provenKm: 69 }, 6).map(f => [f.km, f.relief]), [[46, false], [58, false], [69, false], [52, true], [79, false], [91, false]]);
+});
+
+test('short session with warm-up: the warm-up gets longer', () => {
+  const kmOf = dsl => E.estimateWorkout(dsl, null, 242).distanceM / 1000;
+  const out = E.fillShort('WU 3km Z2; 4x(400m 3:40, 100m Z1); CD 1km Z1', 8, false, kmOf);
+  assert.equal(out, 'WU 5km Z2; 4x(400m 3:40, 100m Z1); CD 1km Z1');
+  assert.equal(E.fillShort('RUN 9km Z2', 8, true, kmOf), 'RUN 9km Z2');
+});
+
+test('rest day: 7 sessions become 6, the km move to easy runs on days with more time', () => {
+  const kmOf = dsl => E.estimateWorkout(dsl, null, 242).distanceM / 1000;
+  const av = ['much', 'little', 'little', 'little', 'much', 'much', 'much'];
+  const mk = (start, list) => list.map(([dow, type, dsl]) => ({ dow, type, dsl, title: 'x', notes: '', date: E.isoDate(E.addDays(start, dow)) }));
+  const full = [[0, 'easy', 'RUN 16km Z2'], [1, 'quality', 'RUN 13km Z4'], [2, 'easy', 'RUN 14km Z2; 6x(20s Z6, 1min Z1)'], [3, 'easy', 'RUN 10km Z2'], [4, 'easy', 'RUN 14km Z2'], [5, 'recovery', 'RUN 10km Z1'], [6, 'long', 'RUN 30km Z2']];
+  const weeks = [{ index: 1, days: mk('2027-02-15', full) }, { index: 2, days: mk('2027-02-22', full.slice(1)) }];
+  const before = weeks[0].days.reduce((s, d) => s + kmOf(d.dsl), 0), second = JSON.stringify(weeks[1]);
+  assert.deepEqual(E.ensureRestDay(weeks, av, kmOf), [1]);
+  assert.equal(JSON.stringify(weeks[1]), second, 'weeks with a rest day stay');
+  const d = Object.fromEntries(weeks[0].days.map(x => [x.dow, x.dsl]));
+  assert.equal(d[3], undefined, 'shortest easy run on a day with little time');
+  assert.equal(d[4], 'RUN 21km Z2', 'furthest from hard days first, up to 70 % of the long run'); assert.equal(d[0], 'RUN 19km Z2');
+  assert.equal(d[5], 'RUN 10km Z1'); assert.equal(d[1], 'RUN 13km Z4');
+  assert.ok(Math.abs(weeks[0].days.reduce((s, x) => s + kmOf(x.dsl), 0) - before) < 0.6, 'volume kept');
 });

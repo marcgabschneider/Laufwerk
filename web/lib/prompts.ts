@@ -17,6 +17,8 @@ export function renderPrompt(name: string, context: string) {
   return loadPrompt(name)
     .replace(/{{DATUM}}/g, today)
     .replace(/{{WOCHENTAG}}/g, DOW[E.dowMon(today)])
+    .replace(/{{TRAININGSPLANUNG}}/g, loadPrompt('trainingsplanung'))
+    .replace(/{{DISTANZEN}}/g, loadPrompt('distanzen'))
     .replace(/{{WORKOUT_NOTATION}}/g, loadPrompt('workout-notation'))
     .replace(/{{KONTEXT}}/g, context || '(noch keine Daten)');
 }

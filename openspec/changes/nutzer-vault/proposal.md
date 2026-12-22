@@ -24,14 +24,14 @@ Laufwerk läuft heute nur für eine Person auf dem eigenen Rechner: Alle Daten l
 - **BREAKING:** Der Server lässt im gehosteten Betrieb Anfragen über den eingestellten Hostnamen zu, nicht mehr nur über `localhost`. Der Schutz vor fremden Websites bleibt.
 - Ohne angelegte Konten läuft Laufwerk wie bisher als lokale Einzelnutzer-App ohne Login.
 - Beim ersten Start übernimmt Laufwerk die vorhandenen JSON-Daten in den Vault des ersten Nutzers.
-- Nutzer können ihren Vault als ZIP herunterladen. Bearbeiten in Obsidian kann vorerst nur der Betreiber direkt auf dem Server bzw. über seine eigene Synchronisierung.
+- Der Vault läuft im Hintergrund: keine Erwähnung in Oberfläche und Coach, kein Download. Bearbeiten in Obsidian kann vorerst nur der Betreiber direkt auf dem Server bzw. über seine eigene Synchronisierung.
 - Nicht in diesem Change: Garmin für mehrere Nutzer (Garmin bleibt am Konto des Betreibers, andere Nutzer importieren Dateien), KI-Zugang und -Kosten pro Nutzer (alle Nutzer nutzen die KI-Einstellung des Servers), Obsidian-Synchronisierung für Nutzer.
 
 ## Capabilities
 
 ### New Capabilities
 - `nutzer-konten`: Konten, Einladung, Login und Sitzungen; jeder Nutzer sieht und ändert nur seine eigenen Daten; lokaler Einzelnutzer-Betrieb ohne Konten.
-- `nutzer-vault`: Datenbestand eines Nutzers als Obsidian-Vault aus verlinkten Markdown-Notizen, Bearbeiten von Hand, abgeleitete Notizen, Übernahme der Altdaten, ZIP-Export.
+- `nutzer-vault`: Datenbestand eines Nutzers als Obsidian-Vault aus verlinkten Markdown-Notizen, Bearbeiten von Hand, abgeleitete Notizen, Übernahme der Altdaten.
 
 ### Modified Capabilities
 
@@ -41,7 +41,7 @@ Laufwerk läuft heute nur für eine Person auf dem eigenen Rechner: Alle Daten l
 - `web/lib/activities.ts`, `web/lib/garmin.ts`, `web/lib/knowledge.ts`, `web/lib/rag.ts`, `web/lib/template.ts`: Pfade pro Nutzer, Wissensbasis wird durch den Vault ersetzt.
 - `web/proxy.ts`: Login-Prüfung und Hostname aus der Konfiguration.
 - Alle Routen unter `web/app/api/`: laufen im Kontext des angemeldeten Nutzers.
-- Neue Routen und Seiten für Login, Einladung und ZIP-Export. Neues Skript für den Betreiber zum Einladen von Nutzern.
+- Neue Routen und Seiten für Login und Einladung. Neues Skript für den Betreiber zum Einladen von Nutzern.
 - `frontend/app.js`, `web/lib/claude-shim.js`: Nutzer-ID statt fest `local`, Abmelden, Garmin nur für den Betreiber.
 - Neue Abhängigkeit: ein YAML-Parser für das Frontmatter (z. B. `yaml`).
 - README und AI_GUIDE: gehosteter Betrieb, Einladung, Vault-Struktur.

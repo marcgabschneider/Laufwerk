@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   var mePromise = fetch('/api/me', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (me) {
-    window.LAUFWERK_SERVER = { connections: me.connections || {}, available: me.available || {}, ai: me.ai || {}, dataDir: me.dataDir || '', problems: me.problems || [], account: me.account || null };
+    window.LAUFWERK_SERVER = { connections: me.connections || {}, available: me.available || {}, ai: me.ai || {}, account: me.account || null };
     return me;
   });
 
@@ -53,7 +53,7 @@
     messages = mergeTurns(messages);
     var tools = (opts.tools || []).map(function (t) { return { name: t.name, description: t.description, input_schema: t.inputSchema || { type: 'object', properties: {} } }; });
     var byName = {}; (opts.tools || []).forEach(function (t) { byName[t.name] = t; });
-    var all = '', sources = [];
+    var all = '';
     function round(n) {
       if (opts.signal && opts.signal.aborted) return Promise.reject({ code: 'cancelled', message: 'aborted', text: all || undefined });
       return fetch('/api/ai', {
@@ -61,14 +61,13 @@
         body: JSON.stringify({ mode: opts.mode || 'general', messages: messages, tools: tools, tier: opts.modelTier || 'default', json: !!opts._json, web: !!opts.web, lastRound: n >= 5 })
       }).then(function (r) {
         return r.json().then(function (j) {
-          if (!r.ok) throw { code: r.status === 429 ? 'rate_limited' : 'upstream_error', message: j.error || ('HTTP ' + r.status), text: all || undefined };
+          if (!r.ok || j.error) throw { code: (j.status || r.status) === 429 ? 'rate_limited' : 'upstream_error', message: j.error || ('HTTP ' + r.status), text: all || undefined };
           return j;
         });
       }).then(function (j) {
-        (j.sources || []).forEach(function (x) { if (sources.indexOf(x) < 0) sources.push(x); });
         var text = j.content.filter(function (c) { return c.type === 'text'; }).map(function (c) { return c.text; }).join('');
         if (text) { var delta = (all ? '\n\n' : '') + text; all += delta; if (opts.onText) opts.onText({ text: all, delta: delta }); }
-        if (j.stop_reason !== 'tool_use') return { text: all, truncated: j.stop_reason === 'max_tokens', modelTierApplied: opts.modelTier || 'default', sources: sources };
+        if (j.stop_reason !== 'tool_use') return { text: all, truncated: j.stop_reason === 'max_tokens', modelTierApplied: opts.modelTier || 'default' };
         messages.push({ role: 'assistant', content: j.content });
         var uses = j.content.filter(function (c) { return c.type === 'tool_use'; });
         return Promise.all(uses.map(function (u) {

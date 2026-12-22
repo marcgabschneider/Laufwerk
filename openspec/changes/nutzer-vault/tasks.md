@@ -32,13 +32,13 @@
 - [x] 5.2 Skript `web/scripts/nutzer.mjs einladen <E-Mail>`; erstes Konto wird `betreiber` und übernimmt `users/local/`; `Konto.md` wird beim Anlegen und bei jeder Anmeldung neu geschrieben; prüfen: Skript gibt Link aus, nach Einlösen liegt der bisherige Vault unter `users/<id>/`, `Konto.md` enthält E-Mail und Rolle, aber keinen Hash (Test sucht nach `scrypt`/Hash-Feldern)
 - [x] 5.3 Routen `/api/auth/login`, `/api/auth/logout`, `/api/auth/einladung`, Login- und Einladungsseite aus `web/app/route.ts`, `withUser` prüft die Sitzung (401 ohne); Test: Anfrage ohne Cookie → 401, mit Cookie → eigene Daten
 - [x] 5.4 `proxy.ts`: lokaler Modus ohne Konten wie bisher, gehostet Hostnamen aus `LAUFWERK_HOSTS`, Cookie `Secure` bei HTTPS; Tests: fremde Website 403, unbekannter Host 403, erlaubter Host mit Sitzung 200
-- [x] 5.5 Login immer erforderlich (auch lokal), offene Registrierung (`LAUFWERK_SIGNUP=invite` beschränkt auf Einladung), Anmeldeseite mit Anmelden/Registrieren, „Abmelden“ in der UI; Tests: unangemeldet 401, neue E-Mail = leerer Vault, doppelte E-Mail abgelehnt, erstes Konto übernimmt lokale Daten
+- [x] 5.5 Login immer erforderlich (auch lokal), offene Registrierung (`LAUFWERK_SIGNUP=invite` beschränkt auf Einladung), Anmeldeseite mit Anmelden/Registrieren; Tests: unangemeldet 401, neue E-Mail = leerer Vault, doppelte E-Mail abgelehnt, erstes Konto übernimmt lokale Daten
 - [x] 5.7 Garmin pro Nutzer: Button „Mit Garmin verbinden“ (E-Mail, Passwort, Zwei-Faktor-Code) in der Startkarte, Bridge-Befehl `login`, eigener Token-Ordner und eigene Datenbank je Nutzer unter `.laufwerk/garmin/` (Betreiber behält das bisherige garmin-mcp-Setup); Test mit Fake-`uv`: Verbinden mit Code, falsche Daten abgelehnt, Verbindung nie von anderen geerbt
 - [x] 5.8 ~~Garmin-Verbindung mit einem echten Garmin-Konto im Browser prüfen~~ entfällt: Garmin-Anmeldung ersetzt durch Änderung `intervals-icu-datenquelle`
 - [x] 5.6 Trennungstest: zwei Konten, alle Routen (Dokumente, KI-Kontext, Vorlage, Import, ZIP) liefern nur Daten des eigenen Vaults (`auth.test.ts`; die Vorlagen-Route liefert nur öffentliche Katalogseiten, die eigene Vorlage läuft über `/api/doc`)
 
 ## 6. Export und Doku
 
-- [x] 6.1 `GET /api/vault.zip` mit `E.zip` ohne `.laufwerk/`, Knopf „Vault herunterladen“ in den Einstellungen; Test: ZIP enthält `Profil.md` und Aktivitäts-Notizen, keine internen Dateien
+- [x] 6.1 Vault in Oberfläche, Coach und `/api/me` nicht erwähnen, `GET /api/vault.zip` und `/api/knowledge` entfernen
 - [x] 6.2 README und AI_GUIDE: Vault-Struktur, Bearbeiten in Obsidian (Frontmatter, `## Notizen`, erzeugte Notizen), gehosteter Betrieb (`LAUFWERK_HOSTS`, HTTPS-Proxy, Einladungsskript), Einschränkungen (Garmin nur Betreiber, KI des Servers für alle); `.gitignore` und `store.ts`-Kopfkommentar aktualisiert
 - [x] 6.3 Gesamtprüfung: `npm test` und Build grün; lokal ohne Konten wie bisher nutzbar; gehostet mit zwei Konten auf einer Testinstanz Login, Plan erstellen, Coach, Import und ZIP-Export (vom Nutzer abgenommen; `npm test` und Build grün; „lokal ohne Konten“ entfällt seit 5.5, Anmeldung ist immer nötig)

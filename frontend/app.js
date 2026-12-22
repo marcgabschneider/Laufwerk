@@ -49,9 +49,7 @@ function loadChats(d) {
     const c = newChatObj(); c.items = d.items; c.created = d.items[0].t || c.created; c.updated = d.items[d.items.length - 1].t || c.updated; S.chats = [c];
   } else S.chats = [];
   S.chats.forEach(c => { if (!c.title) c.title = chatTitle(c); });
-  const want = d && d.active && S.chats.find(c => c.id === d.active);
-  const last = S.chats.slice().sort((a, b) => b.updated - a.updated)[0];
-  openChat(want ? want.id : last ? last.id : null);
+  openChat(S.chatId); // page load: unknown id = empty chat; reload after a sync: the open chat stays
 }
 function chatTitle(c) { const m = c.items.find(x => x.role === 'user'); return m ? m.content.replace(/\s+/g, ' ').slice(0, 60) : ''; }
 function openChat(id) {
@@ -76,6 +74,7 @@ function save(what) {
     if (w === 'vorlage') queueWrite('vorlage', () => S.vorlage ? userDoc('vorlage').set(S.vorlage) : userDoc('vorlage').delete());
     if (w === 'checkins') queueWrite('checkins', () => userDoc('checkins').set({ items: S.checkins.slice(-120) }));
     if (w === 'chat') queueWrite('chat', () => userDoc('chat').set(chatDoc()));
+    if (w === 'rueckblicke') queueWrite(w, () => userDoc(w).delete());
     if (w === 'activities') {
       const byYear = {};
       S.activities.forEach(a => { const y = a.date.slice(0, 4); (byYear[y] = byYear[y] || []).push(E.packAct(a)); });
@@ -93,7 +92,7 @@ async function loadStored() {
   const [p, plan, ck, chat, idx, gm] = await Promise.all(['profile', 'plan', 'checkins', 'chat', 'acts-index', 'garmin'].map(n => userDoc(n).get()));
   S.garmin = gm.exists ? gm.data() : null;
   if (!p.exists) return false;
-  S.profile = Object.assign({}, DEFAULT_PROFILE, p.data().profile || {});
+  if (!S.booted) S.profile = Object.assign({}, DEFAULT_PROFILE, p.data().profile || {}); // only edited here: a reload after a sync must not undo what is being typed
   S.plan = plan.exists ? plan.data().plan : null;
   S.checkins = ck.exists ? (ck.data().items || []) : [];
   loadChats(chat.exists ? chat.data() : null);
@@ -233,7 +232,7 @@ function viewHeute() {
       <div class="row small" style="gap:14px"><span class="mono">≈ ${fmtNum(d.estKm, 1)} km</span><span class="mono">≈ ${d.estMin} min</span>${done.length ? `<span class="pill good">erledigt: ${fmtNum(done.reduce((s, a) => s + a.distance, 0) / 1000, 1)} km</span>` : ''}</div>
       ${stepsHtml(d.dsl, S.plan.rpPace)}
       ${d.notes ? `<p class="small" style="opacity:.8">${esc(d.notes)}</p>` : ''}
-      <div class="row"><button class="btn primary" data-act="open-day" data-date="${d.date}">Details &amp; Export</button><button class="btn" data-act="goto" data-tab="coach">Mit Coach anpassen</button></div></div>`;
+      <div class="row"><button class="btn primary" data-act="open-day" data-date="${d.date}">Details &amp; Export</button><button class="btn" data-act="coach-open">Mit Coach anpassen</button></div></div>`;
   } else if (S.plan) {
     hero = `<div class="wk-hero"><span class="lanes"></span><div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</div><h2>Ruhetag</h2>
       ${next ? `<p style="opacity:.85">Nächste Einheit: <b>${esc(next.title)}</b> · ${esc(fmtDate(next.date))}</p>` : ''}
@@ -360,14 +359,14 @@ const AV_LABEL = { none: 'Keine', little: 'Wenig', much: 'Viel' };
 
 function goalFromWizard() {
   const distance = W.dist === 'custom' ? (parseFloat(String(W.customKm).replace(',', '.')) || 10) * 1000 : E.DISTANCES[W.dist];
-  const tt = W.target ? E.parseTime(W.target) : null;
+  const tt = W.target ? E.parseRaceTime(W.target, distance) : null;
   const targetTime = tt && isFinite(tt) && tt > 0 ? tt : null;
   return { distance, raceDate: W.date, startDate: W.start || TODAY, targetTime, mode: targetTime ? null : W.mode, name: W.name || E.distLabel(distance) };
 }
 function wizardValid() {
   if (!W.date || W.date <= (W.start || TODAY)) return 'Das Wettkampfdatum muss nach dem Startdatum liegen.';
   if (E.daysBetween(W.start || TODAY, W.date) > 7 * 30) return 'Maximal 30 Wochen Planlänge.';
-  if (W.target && !(E.parseTime(W.target) > 0)) return 'Zielzeit bitte als h:mm:ss oder mm:ss.';
+  if (W.target && !(goalFromWizard().targetTime > 0)) return 'Zielzeit bitte als h:mm:ss oder mm:ss.';
   return null;
 }
 
@@ -378,9 +377,10 @@ function viewPlan() {
   const curIdx = P.weeks.findIndex(w => TODAY >= w.start && TODAY < E.isoDate(E.addDays(w.start, 7)));
   const weeks = P.weeks.map((w, i) => ({ w, i })).filter(({ w, i }) => W.showPast || i >= curIdx || curIdx < 0);
   const hiddenCount = P.weeks.length - weeks.length;
-  return `<section class="card"><div class="card-h"><div class="stack" style="gap:4px"><span class="eyebrow">${P.source === 'ai' ? 'Plan · KI-Feinschliff' : 'Plan · Engine'}${P.modeLabel ? ' · ' + esc(P.modeLabel) : ''} · erstellt ${esc(fmtDate(P.createdAt.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' }))}</span>
+  return `<section class="card"><div class="card-h"><div class="stack" style="gap:4px"><span class="eyebrow">${P.source === 'template' ? 'Plan · Vorlage' : P.source === 'ai' ? 'Plan · KI' : 'Plan · Engine'}${P.modeLabel ? ' · ' + esc(P.modeLabel) : ''} · erstellt ${esc(fmtDate(P.createdAt.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' }))}</span>
     <h2>${esc(P.goal.name)} · ${esc(fmtDate(P.goal.raceDate, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }))}</h2>
-    ${P.template ? (/^https?:\/\//.test(P.template.url || '') ? `<a class="small" href="${esc(P.template.url)}" target="_blank" rel="noopener">${esc(P.template.title)}</a>` : `<span class="small">${esc(P.template.title)}</span>`) : ''}</div>
+    ${P.template ? (/^https?:\/\//.test(P.template.url || '') ? `<a class="small" href="${esc(P.template.url)}" target="_blank" rel="noopener">${esc(P.template.title)}</a>` : `<span class="small">${esc(P.template.title)}</span>`) : ''}
+    ${P.references?.length ? `<span class="small muted">Referenzen: ${P.references.map(r => `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>`).join(' · ')}</span>` : ''}</div>
     <div class="row"><button class="btn primary" data-act="export-plan" ${CAP.downloads ? '' : 'disabled'}>Ganzen Plan exportieren</button>
     ${W.confirmNew ? `<button class="btn danger" data-act="new-plan-yes">Plan wirklich verwerfen</button><button class="btn ghost" data-act="new-plan-no">Abbrechen</button>` : `<button class="btn" data-act="new-plan">Neuer Plan</button>`}</div></div>
     <div class="metrics" style="margin-bottom:14px">
@@ -393,6 +393,7 @@ function viewPlan() {
     ${P.aiSummary ? `<p class="small ink2" style="margin-top:12px">${esc(P.aiSummary)}</p>` : ''}
   </section>
   ${hiddenCount ? `<button class="btn ghost" data-act="toggle-past">${hiddenCount} vergangene Woche(n) anzeigen</button>` : W.showPast && curIdx > 0 ? `<button class="btn ghost" data-act="toggle-past">Vergangene Wochen ausblenden</button>` : ''}
+  <p class="small muted drag-hint">Einheit mit der Maus auf einen anderen Tag ziehen, um sie zu verschieben. Liegt dort schon eine, werden beide getauscht.</p>
   <div class="stack" style="gap:14px">${weeks.map(({ w, i }) => weekHtml(w, i === curIdx)).join('')}</div>`;
 }
 
@@ -405,8 +406,9 @@ function weekHtml(w, current) {
     const day = w.days.find(x => x.dow === d);
     const done = doneFor(date);
     const isToday = date === TODAY;
-    if (!day) { cells.push(`<div class="day rest ${isToday ? 'today-d' : ''}"><span class="dn">${E.DOW_DE[d]} ${E.parseDate(date).getDate()}.</span><span class="muted small">Ruhetag</span>${done.length ? `<span class="done-mark small">✓ ${fmtNum(done.reduce((s, a) => s + a.distance, 0) / 1000, 1)} km</span>` : ''}</div>`); continue; }
-    cells.push(`<button class="day t-${day.type} ${isToday ? 'today-d' : ''}" data-act="open-day" data-date="${date}"><span class="bar"></span><span class="dn">${E.DOW_DE[d]} ${E.parseDate(date).getDate()}.</span><span class="tt">${esc(day.title)}${day.error ? ' ⚠' : ''}</span><span class="km">${fmtNum(day.estKm, 1)} km${done.length ? ` <span class="done-mark">✓</span>` : ''}</span></button>`);
+    const free = canMove(date) ? ` data-drop="${date}"` : '';
+    if (!day) { cells.push(`<div class="day rest ${isToday ? 'today-d' : ''}"${free}><span class="dn">${E.DOW_DE[d]} ${E.parseDate(date).getDate()}.</span><span class="muted small">Ruhetag</span>${done.length ? `<span class="done-mark small">✓ ${fmtNum(done.reduce((s, a) => s + a.distance, 0) / 1000, 1)} km</span>` : ''}</div>`); continue; }
+    cells.push(`<button class="day t-${day.type} ${isToday ? 'today-d' : ''}" data-act="open-day" data-date="${date}"${free}${free && ' draggable="true"'}><span class="bar"></span><span class="dn">${E.DOW_DE[d]} ${E.parseDate(date).getDate()}.</span><span class="tt">${esc(day.title)}${day.error ? ' ⚠' : ''}</span><span class="km">${fmtNum(day.estKm, 1)} km${done.length ? ` <span class="done-mark">✓</span>` : ''}</span></button>`);
   }
   return `<article class="week ${current ? 'current' : ''}"><div class="week-h"><b>Woche ${w.index}</b><span class="pill plain ${w.phase === 'taper' ? 'warn' : 'neutral'} ph-${w.phase}">${esc(w.phaseLabel)}${w.down ? ' · Entlastung' : ''}</span>
     <span class="small muted">${esc(fmtDate(w.start, { day: '2-digit', month: '2-digit' }))}–${esc(fmtDate(end, { day: '2-digit', month: '2-digit' }))}</span>
@@ -434,9 +436,10 @@ function viewKalender() {
     if (inMonth) { kmDone += runs.reduce((s, a) => s + a.distance / 1000, 0); nDone += acts.length; if (day) kmPlan += day.estKm || 0; }
     const missed = day && date < TODAY && !runs.length;
     const evs = [];
-    if (day) evs.push(`<button class="ev t-${day.type}" data-act="open-day" data-date="${date}" title="${esc(day.title)}"><b>${esc(day.title)}</b><span class="mono">≈ ${fmtNum(day.estKm, 1)} km${missed ? ' · <span style="color:var(--bad)">nicht erledigt</span>' : ''}</span></button>`);
+    const free = canMove(date);
+    if (day) evs.push(`<button class="ev t-${day.type}" ${free ? 'draggable="true" ' : ''}data-act="open-day" data-date="${date}" title="${esc(day.title)}"><b>${esc(day.title)}</b><span class="mono">≈ ${fmtNum(day.estKm, 1)} km${missed ? ' · <span style="color:var(--bad)">nicht erledigt</span>' : ''}</span></button>`);
     acts.forEach(a => evs.push(`<button class="ev done" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}" title="Details: ${esc(a.name || SPORT_DE[a.sport] || a.sport)}"><b>✓ ${esc(a.name || SPORT_DE[a.sport] || a.sport)}</b><span class="mono">${a.distance ? fmtNum(a.distance / 1000, 1) + ' km · ' : ''}${E.fmtTime(a.duration)}${a.sport === 'run' && a.distance ? ' · ' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km' : ''}</span></button>`));
-    cells.push(`<div class="cal-d ${inMonth ? '' : 'out'} ${date === TODAY ? 'today-d' : ''} ${evs.length ? '' : 'empty'}"><span class="n">${d.getDate()}.<span class="wd">${E.DOW_DE[(d.getDay() + 6) % 7]}</span></span><div class="evs">${evs.join('')}</div></div>`);
+    cells.push(`<div class="cal-d ${inMonth ? '' : 'out'} ${date === TODAY ? 'today-d' : ''} ${evs.length ? '' : 'empty'}"${free ? ` data-drop="${date}"` : ''}><span class="n">${d.getDate()}.<span class="wd">${E.DOW_DE[(d.getDay() + 6) % 7]}</span></span><div class="evs">${evs.join('')}</div></div>`);
   }
   const title = first.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
   return `<section class="card"><div class="card-h"><div class="stack" style="gap:2px"><span class="eyebrow">Kalender</span><h2>${esc(title)}</h2></div>
@@ -446,7 +449,7 @@ function viewKalender() {
       <div class="metric"><span class="eyebrow">Geplant</span><span class="v">${S.plan ? fmtNum(kmPlan) : '–'}<small>${S.plan ? 'km' : ''}</small></span></div>
       <div class="metric"><span class="eyebrow">Aktivitäten</span><span class="v">${nDone}</span></div>
     </div></section>
-    <div class="cal-legend"><span><i style="background:var(--z1)"></i>locker</span><span><i style="background:var(--z2)"></i>lang</span><span><i style="background:var(--z4)"></i>Qualität</span><span><i style="background:var(--accent)"></i>Wettkampf</span><span><i style="background:var(--good)"></i>erledigt</span></div>
+    <div class="cal-legend"><span><i style="background:var(--z1)"></i>locker</span><span><i style="background:var(--z2)"></i>lang</span><span><i style="background:var(--z4)"></i>Qualität</span><span><i style="background:var(--accent)"></i>Wettkampf</span><span><i style="background:var(--good)"></i>erledigt</span>${S.plan ? '<span class="muted drag-hint">Einheiten mit der Maus verschieben</span>' : ''}</div>
     <div class="cal"><div class="cal-h">${E.DOW_DE.map(x => `<span>${x}</span>`).join('')}</div><div class="cal-g">${cells.join('')}</div></div>
     ${S.plan ? '' : '<p class="small muted">Noch kein Plan – im Kalender stehen nur erledigte Aktivitäten. <button class="btn ghost small" data-act="goto" data-tab="plan">Plan erstellen</button></p>'}`;
 }
@@ -577,16 +580,14 @@ function wizardHtml() {
     </div>
     <div class="stack" style="gap:6px"><div class="row" style="justify-content:space-between"><span class="f" style="font-size:.85rem;color:var(--ink-2);font-weight:500">Zeit pro Wochentag (optional)</span>${Array.isArray(S.profile.availability) ? '<button class="btn ghost small" data-act="avail-reset">Zurücksetzen</button>' : ''}</div>
       <div class="avail">${DOW_LONG.map((d, i) => { const cur = Array.isArray(S.profile.availability) ? S.profile.availability[i] : null; return `<div class="av-row"><span>${d}</span><div class="seg">${['none', 'little', 'much'].map(v => `<button type="button" data-act="avail" data-dow="${i}" data-v="${v}" aria-pressed="${cur === v}">${AV_LABEL[v]}</button>`).join('')}</div></div>`; }).join('')}</div>
-      <span class="small muted">Keine = kein Lauf · Wenig = bis ca. 45 min · Viel = lange Einheiten möglich. Nicht gesetzt = flexibel.</span></div>
+      <span class="small muted">Keine = kein Lauf · Wenig = eher kürzere Einheiten · Viel = die langen Einheiten. Relativ gemeint, keine feste Grenze. Nicht gesetzt = flexibel.</span></div>
     <label class="f">Wünsche (optional)<textarea id="w-wish" data-w="wish" placeholder="z. B. Intervalle lieber auf der Bahn, 20.–27.11. Urlaub ohne Laufen, mittwochs Lauftreff">${esc(W.wish)}</textarea></label>
     ${CAP.sample ? '' : '<p class="small muted">Keine KI verbunden – Pläne werden von der KI erstellt.</p>'}
     ${err ? `<p class="note warn">${esc(err)}</p>` : preview}
     ${W.suggest ? `<div class="note info stack" style="gap:6px"><span>${esc(W.suggest.text)}</span>
       <div class="row"><button class="btn primary" data-act="suggest-yes">Ja, ${esc(E.fmtTime(W.suggest.time))} angehen</button><button class="btn ghost" data-act="suggest-no">Andere Zielzeit</button></div></div>` : ''}
-    ${W.preCheck ? `<div class="note warn stack" style="gap:6px"><span>„${esc(W.preCheck.tpl.title)}“ setzt mehr voraus:</span>${W.preCheck.misses.map(m => `<span>${esc(m.what)}: ${esc(m.need)} · du: ${esc(m.have)}</span>`).join('')}<span>Trotzdem diesen Plan erstellen?</span>
-      <div class="row"><button class="btn primary" data-act="pre-yes">Trotzdem erstellen</button><button class="btn ghost" data-act="pre-no">Abbrechen</button></div></div>` : ''}
     <div class="row">
-      <button class="btn primary" data-act="make-plan-ai" ${err || !CAP.sample || S.aiBusy || W.preCheck || W.suggest ? 'disabled' : ''}>${S.aiBusy ? '<span class="spin"></span> KI plant …' : 'Plan erstellen'}</button>
+      <button class="btn primary" data-act="make-plan-ai" ${err || !CAP.sample || S.aiBusy || W.suggest ? 'disabled' : ''}>${S.aiBusy ? '<span class="spin"></span> KI plant …' : 'Plan erstellen'}</button>
       ${S.aiBusy ? '<button class="btn ghost" data-act="ai-stop">Stopp</button>' : ''}
       <span class="small muted" id="ai-progress"></span>
     </div>
@@ -597,13 +598,6 @@ function engineCtx(goal) {
   return { goal, profile: S.profile, analysis: S.derived.analysis, zones: S.derived.zones, perf: S.derived.perf, efforts: S.derived.efforts, vdot: S.derived.vdot };
 }
 // --- AI plan
-const DSL_SPEC = `Workout-Notation (DSL), Segmente mit ";" getrennt:
-- Schritt: [Label] Dauer Ziel. Label optional: WU (Einlaufen), CD (Auslaufen), REC (Pause), RUN.
-- Dauer: 15min, 90s, 1:30min, 1000m, 5km, lap (bis Lap-Taste).
-- Ziel: Z1–Z6 (individuelle Zonen), RP (Renntempo des Ziels), explizite Pace 4:30-4:40.
-- Wiederholung: 5x(1000m Z5, 2min Z1)  (Komma trennt Schritte innerhalb der Klammer)
-Beispiele: "WU 15min Z2; 4x(8min Z4, 2min Z1); CD 10min Z1" · "RUN 18km Z2; 6km RP" · "RUN 45min Z2; 6x(20s Z6, 40s Z1)"`;
-
 function athleteSummary() {
   const D = S.derived, a = D.analysis, z = D.zones, m = D.metrics;
   const zoneTxt = z ? z.zones.map(q => `${q.id} ${q.name}: ${q.paceSlow ? E.fmtPace(q.paceFast) + '–' + E.fmtPace(q.paceSlow) : '>' + E.fmtPace(q.paceFast)}/km${q.hrLow ? `, HF ${q.hrLow}–${q.hrHigh}` : ''}`).join('\n') : 'keine Zonen (keine Leistungsdaten)';
@@ -631,64 +625,23 @@ ${athleteSummary()}
 
 Schlag eine realistische, motivierende Zielzeit für diesen Zeitraum vor. Begründe in einem Satz mit den Wochen bis zum Rennen und der aktuellen Form in Worten, die der Athlet versteht (z. B. Schwellentempo, aktuelle Prognose), und frag am Ende, ob er das angehen möchte. Beispiel: „Bei 12 Wochen bis zum Rennen und deinem Schwellentempo von 3:54/km wären 36:30 realistisch. Möchtest du das angehen?“ Du-Form, keine Fachkürzel.
 Antwort nur als JSON: {"targetTime":"h:mm:ss oder mm:ss","text":"…"}`, { mode: 'general', modelTier: 'quick', signal: aiCtl.signal });
-  const time = E.parseTime(String(r && r.targetTime || ''));
+  const time = E.parseRaceTime(String(r && r.targetTime || ''), goal.distance);
   if (!(time > 0)) throw { code: 'invalid_json', message: 'no target' };
   return { time, text: String(r.text || '').slice(0, 400) };
 }
-/** Steps 1+2: template from the catalog (or the AI's web search), read and checked. null = create freely, 'ask' = prerequisites not met */
-async function findTemplate(goal, pred, say) {
-  if (W.preCheck && W.preCheck.ok) { const t = W.preCheck.tpl; W.preCheck = null; return t; }
-  const target = goal.targetTime || pred;
-  const cat = E.pickTemplate(goal.distance, target);
-  let page = null, tpl = null;
-  if (cat) {
-    say('lädt Vorlage …');
-    page = await fetch('/api/template?url=' + encodeURIComponent(cat.url)).then(r => r.ok ? r.json() : null).catch(() => null);
-    tpl = page && page.template;
-  }
-  if (!tpl) {
-    say(page ? 'liest Vorlage …' : 'sucht Vorlage im Web …');
-    const ask = page ? `Übertrage diesen Trainingsplan von ${cat.url} (Quelle: ${cat.source}):\n\n${page.text}`
-      : `Suche im Web einen Trainingsplan für ${E.distLabel(goal.distance)}${target ? ' mit Zielzeit um ' + E.fmtTime(target) : ''} von einer namhaften, seriösen Lauf-Quelle (Laufzeitschrift, Verband, bekannter Trainer). Lies die Seite und übertrage den Plan; nenne Quelle und URL. Keine Foren, keine Shops.`;
-    let err = null;
-    for (let i = 0; i < 2 && !tpl; i++) {
-      let t;
-      try { t = await CAP.sample.json(ask + (err ? `\n\nDein letzter Versuch war ungültig: ${err}. Bitte korrigieren.` : ''), { mode: 'template', web: !page, signal: aiCtl.signal }); }
-      catch (e) { if (e && e.code === 'cancelled') throw e; if (e && e.code === 'invalid_json') { err = 'kein gültiges JSON'; continue; } break; }
-      if (t == null) break; // nothing found
-      err = E.validateTemplate(t);
-      if (!err) tpl = t;
-    }
-    if (tpl) {
-      tpl.fetchedAt = new Date().toISOString();
-      if (page) { Object.assign(tpl, { url: cat.url, source: cat.source }); fetch('/api/template', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: cat.url, template: tpl }) }).catch(() => {}); }
-    }
-  }
-  if (!tpl) { toast('Keine Vorlage gefunden – der Plan wird frei erstellt'); return null; }
-  // only missing performance asks; missing volume or sessions is adapted by the planner (templateBlock)
-  const misses = E.checkPrerequisites(tpl.prerequisites, S.derived, S.profile).filter(m => m.what === 'Leistung');
-  if (misses.length) { W.preCheck = { tpl, misses }; return 'ask'; }
-  return tpl;
+/** AI days of one week -> plan days (invalid notation is dropped and counted) */
+function toDays(aw, start, goal) {
+  const days = []; let bad = 0;
+  (aw.days || []).forEach(d => {
+    const dow = Number(d.dow);
+    const date = E.isoDate(E.addDays(start, dow));
+    if (!(dow >= 0 && dow <= 6) || date < goal.startDate || days.some(x => x.dow === dow)) return;
+    if (E.validateDsl(d.dsl)) { bad++; return; }
+    days.push({ date, dow, type: TYPES.includes(d.type) ? d.type : 'easy', title: String(d.title || 'Lauf').slice(0, 60), dsl: String(d.dsl), notes: String(d.notes || '').slice(0, 300) });
+  });
+  return { days: days.sort((a, b) => a.dow - b.dow), bad };
 }
-
-/** Template part of the planner prompt: source, week mapping (computed here), template weeks */
-function templateBlock(tpl, total, goal, pred) {
-  const T = tpl.weeks.length, map = E.templateWeekMap(total, T);
-  const rp = (goal.targetTime || pred || 0) / (goal.distance / 1000) || 360;
-  const km = w => Math.round(w.days.reduce((s, d) => { const e = E.estimateWorkout(d.dsl, zonesNow(), rp); return s + (e ? e.distanceM : 0); }, 0) / 1000);
-  const mapping = map.buildWeeks
-    ? `W1–W${map.buildWeeks}: ruhiger Aufbau, Start beim aktuellen Schnitt von ${fmtNum(S.derived.metrics.kmWeekAvg4)} km/Woche, gleichmäßig steigend bis etwa ${km(tpl.weeks[0])} km (Vorlagenwoche 1), nur lockere Läufe und ein langer Lauf. Ab W${map.buildWeeks + 1}: Vorlagenwochen 1–${T}.`
-    : map.fromWeek > 1 ? `Es bleiben nur ${total} von ${T} Vorlagenwochen. Die Vorlage ist hier nur Orientierung (ihre letzten Wochen V${map.fromWeek}–V${T} unten): Gestalte die Wochen frei und mach das Beste aus der verbleibenden Zeit und der Form des Athleten.`
-    : `W1–W${total} = Vorlagenwochen V1–V${T}.`;
-  // enough weeks: template 1:1 after the build-up, so only fewer run days need adapting; fewer weeks: free anyway
-  const gaps = E.checkPrerequisites(tpl.prerequisites, S.derived, S.profile).filter(m => m.what === 'Einheiten' || (map.fromWeek > 1 && m.what !== 'Leistung'));
-  return `VORLAGE: „${tpl.title}“ (${tpl.source}${tpl.url ? ', ' + tpl.url : ''}).${tpl.notes ? '\nHinweise der Vorlage: ' + tpl.notes : ''}
-${gaps.length ? `ANPASSEN (Vorlage setzt mehr voraus, als der Athlet gerade mitbringt): ${gaps.map(g => `${g.what} ${g.need}, Athlet ${g.have}`).join('; ')}. Behalte Paces und Art der Einheiten, reduziere aber Umfänge auf ein für den Athleten machbares Maß (Start beim aktuellen Schnitt, höchstens ca. 10 % pro Woche steigern) und verteile die Einheiten auf seine Lauftage; streiche eher lockere Läufe als Qualitätseinheiten.\n` : ''}WOCHEN-ZUORDNUNG: ${mapping}
-VORLAGENWOCHEN (dow 0=Mo):
-${tpl.weeks.slice(map.fromWeek - 1).map(w => `V${w.index} (~${km(w)} km): ` + w.days.map(d => `${E.DOW_DE[d.dow]} ${d.title}: ${d.dsl}`).join(' · ')).join('\n')}
-`;
-}
-/** Plan entirely written by the AI: no engine draft, no volume formulas, no rules. Only the workout syntax is checked. */
+/** The AI writes the whole plan from the built-in training knowledge (prompts/planner.md) and the athlete's data; no web search. */
 async function makePlanAI() {
   if (!CAP.sample || S.aiBusy) return;
   const goal = goalFromWizard();
@@ -699,88 +652,84 @@ async function makePlanAI() {
   const cal = Array.from({ length: total }, (_, i) => E.isoDate(E.addDays(startMon, i * 7)));
   const pred = D.perf ? E.predictRace(goal.distance, D.perf, D.metrics.kmWeekAvg4, D.efforts) : null;
   const recent = S.activities.filter(a => a.date >= E.isoDate(E.addDays(TODAY, -28))).map(a => `${a.date} ${SPORT_DE[a.sport] || a.sport} ${a.name || ''} · ${fmtNum(a.distance / 1000, 1)} km · ${E.fmtTime(a.duration)}${a.sport === 'run' && a.distance ? ' · ' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km' : ''}${a.hr ? ' · HF ' + Math.round(a.hr) : ''}`).join('\n');
+  const l30 = Math.max(0, ...S.activities.filter(a => a.sport === 'run' && a.date >= E.isoDate(E.addDays(TODAY, -30))).map(a => a.distance / 1000));
+  const tBase = E.trainingBase(S.activities, TODAY);
   const weeks16 = D.weekly.map(w => `${w.week}: ${fmtNum(w.km, 1)} km, ${w.runs} Läufe, längster ${fmtNum(w.longest, 1)} km`).join('\n');
-  const av = Array.isArray(S.profile.availability) ? S.profile.availability.map((v, i) => `${DOW_LONG[i]}: ${AV_LABEL[v] || 'flexibel'}`).join(', ') + ' (Keine = kein Lauf möglich, Wenig = bis ca. 45 min, Viel = lange Einheiten möglich)' : 'nicht angegeben';
+  const av = Array.isArray(S.profile.availability) ? S.profile.availability.map((v, i) => `${DOW_LONG[i]}: ${AV_LABEL[v] || 'flexibel'}`).join(', ') + ' (relativ: längere Einheiten auf Tage mit viel Zeit, kürzere auf Tage mit wenig Zeit; „wenig“ ist keine feste Grenze; „keine“ = kein Lauf)' : 'nicht angegeben';
+  const wish = W.wish.trim();
   S.aiBusy = true; render();
   aiCtl = new AbortController();
   const prog = () => $('#ai-progress');
+  const say = t => { const el = prog(); if (el) el.textContent = t; };
   if (!goal.targetTime) {
     try { W.suggest = await suggestTarget(goal, total, pred); }
     catch (e) { if (e && e.code !== 'cancelled') toast(sampleErrText(e)); }
     S.aiBusy = false; render(); return;
   }
-  let tpl;
-  try { tpl = await findTemplate(goal, pred, t => { const el = prog(); if (el) el.textContent = t; }); }
-  catch (e) { S.aiBusy = false; render(); if (e && e.code !== 'cancelled') toast(sampleErrText(e)); return; }
-  if (tpl === 'ask') { S.aiBusy = false; render(); return; }
-  const prompt = `${tpl ? 'Erstelle einen Lauf-Trainingsplan auf Deutsch mit der VORLAGE unten, nach der WOCHEN-ZUORDNUNG.' : 'Erstelle einen vollständigen, individuellen Lauf-Trainingsplan auf Deutsch. Du entscheidest frei über Phasen, Wochenumfänge, Anzahl und Art der Einheiten, Intensitäten und Entlastung – es gibt keine Vorgaben und keinen Entwurf. Richte den Plan konsequent am tatsächlichen Leistungsniveau und Trainingsverlauf des Athleten aus.'}
-${tpl ? templateBlock(tpl, total, goal, pred) : ''}
-
-ZIEL: ${goal.name}, ${E.distLabel(goal.distance)} am ${goal.raceDate} (${DOW_LONG[E.dowMon(goal.raceDate)]}).
-${goal.targetTime ? `ZIELZEIT: ${E.fmtTime(goal.targetTime)} (${E.fmtPace(goal.targetTime / (goal.distance / 1000))}/km).` : `MODUS: ${MODE_INFO[W.mode][0]} – ${MODE_INFO[W.mode][1]}`}
+  const rpGoal = goal.targetTime / (goal.distance / 1000);
+  const context = `ZIEL: ${goal.name}, ${E.distLabel(goal.distance)} am ${goal.raceDate} (${DOW_LONG[E.dowMon(goal.raceDate)]}).
+ZIELZEIT: ${E.fmtTime(goal.targetTime)} (${E.fmtPace(rpGoal)}/km).
 ${pred ? `PROGNOSE aus aktueller Form: ${E.fmtTime(pred)} (${E.fmtPace(pred / (goal.distance / 1000))}/km).` : ''}
 PLANSTART: ${goal.startDate}. Tage vor dem Planstart weglassen.
-LAUFTAGE PRO WOCHE: ${S.profile.daysPerWeek ? S.profile.daysPerWeek : 'nicht festgelegt – du entscheidest'}.
+${tBase ? `KÜRZESTER LAUF: ${fmtNum(tBase.minKm, 1)} km mit Ein- und Auslaufen. Lieber einen Lauf weniger als mehrere kurze; kürzer nur, wenn ein Wunsch es verlangt.\n` : ''}LAUFTAGE PRO WOCHE: ${S.profile.daysPerWeek ? S.profile.daysPerWeek : 'nicht festgelegt – du entscheidest'}.
 BEVORZUGTER TAG FÜR DEN LANGEN LAUF: ${DOW_LONG[S.profile.longRunDay != null ? S.profile.longRunDay : 6]}.
 ZEIT PRO WOCHENTAG: ${av}
-WÜNSCHE DES ATHLETEN (verbindlich, haben Vorrang; in "summary" bestätigen, wie du sie umgesetzt hast): ${W.wish.trim() || 'keine'}
-
-KALENDER (fest, ${total} Wochen, Woche beginnt montags):
-${cal.map((d, i) => `W${i + 1}: ${d}`).join('\n')}
+WÜNSCHE DES ATHLETEN (verbindlich, haben Vorrang; in "summary" bestätigen, wie du sie umgesetzt hast): ${wish || 'keine'}
 
 ATHLET:
 ${athleteSummary()}
+
+L30 (längster Lauf der letzten 30 Tage): ${l30 ? fmtNum(l30, 1) + ' km' : 'kein Lauf'}.
 
 WOCHENUMFÄNGE LETZTE 16 WOCHEN:
 ${weeks16}
 
 AKTIVITÄTEN LETZTE 28 TAGE:
-${recent || 'keine'}
+${recent || 'keine'}`;
+  const onText = ({ text }) => { const n = (text.match(/"index"|"date"/g) || []).length; say(n ? `schreibt (${n}) …` : 'denkt nach …'); };
+  try {
+    let bad = 0, rpPace = rpGoal;
+    say('KI schreibt deinen Plan … das dauert ein paar Minuten');
+    const frame = tBase ? E.volumeFrame(tBase, total) : [];
+    const res = await CAP.sample.json(`Erstelle einen vollständigen, individuellen Lauf-Trainingsplan auf Deutsch. Der Spitzenumfang richtet sich nach Distanz und ZIELZEIT, der aktuelle Stand bestimmt nur Einstieg und Steigerung. Reichen die Wochen dafür nicht, sag das in "summary".
 
-${DSL_SPEC}
-Zonen Z1–Z6 sind die individuellen Pace-Zonen oben, RP ist das Renntempo, das du in "rpPace" festlegst.
+${context}
+
+KALENDER (fest, ${total} Wochen, Woche beginnt montags)${frame.length ? ' mit UMFANGSRAHMEN (Obergrenze in km)' : ''}:
+${cal.map((d, i) => `W${i + 1}: ${d}${!frame[i] ? '' : i >= total - 1 ? ' · Rennwoche' : frame[i].km > 140 ? ' · Spitzenumfang zur Zielzeit' : ` · höchstens ${frame[i].km} km${frame[i].relief ? ' (Entlastung)' : ''}`}`).join('\n')}
 
 ANTWORT: ausschließlich JSON, ohne Text davor oder danach:
 {"summary":"3–5 Sätze: Plan-Logik, Umfangsverlauf, wie Wünsche und Zeitfenster umgesetzt sind","rpPace":"m:ss","weeks":[{"index":1,"phase":"recovery|base|build|specific|taper","phaseLabel":"kurzer deutscher Name","targetKm":0,"down":false,"days":[{"dow":0,"type":"easy|long|quality|recovery|race","title":"…","dsl":"…","notes":"1 Satz Zweck/Ausführung"}]}]}
-dow: 0=Mo … 6=So. Nur Lauftage aufführen. Der Wettkampf am ${goal.raceDate} ist eine Einheit mit type "race". Alle ${total} Wochen ausgeben.`;
-  try {
-    const res = await CAP.sample.json(prompt, {
-      mode: 'plan', modelTier: 'default', signal: aiCtl.signal,
-      onText: ({ text }) => { const n = (text.match(/"index"/g) || []).length; const el = prog(); if (el) el.textContent = n ? `schreibt Woche ${n} von ${total} …` : 'denkt nach …'; }
-    });
+dow: 0=Mo … 6=So. Nur Lauftage aufführen. Der Wettkampf am ${goal.raceDate} ist eine Einheit mit type "race". Alle ${total} Wochen ausgeben.`, { mode: 'plan', modelTier: 'default', signal: aiCtl.signal, onText });
     const PH = { recovery: 'Regeneration', base: 'Grundlage', build: 'Aufbau', specific: 'Wettkampfspezifisch', taper: 'Tapering' };
-    let bad = 0;
     const weeks = cal.map((start, i) => {
       const aw = (res.weeks || []).find(x => Number(x.index) === i + 1) || {};
-      const days = [];
-      (aw.days || []).forEach(d => {
-        const dow = Number(d.dow);
-        const date = E.isoDate(E.addDays(start, dow));
-        if (!(dow >= 0 && dow <= 6) || date < goal.startDate || days.some(x => x.dow === dow)) return;
-        if (E.validateDsl(d.dsl)) { bad++; return; }
-        days.push({ date, dow, type: TYPES.includes(d.type) ? d.type : 'easy', title: String(d.title || 'Lauf').slice(0, 60), dsl: String(d.dsl), notes: String(d.notes || '').slice(0, 300) });
-      });
+      const r = toDays(aw, start, goal); bad += r.bad;
+      // slightly too short sessions are slips of the AI; much shorter ones were asked for as a wish
+      const kmOf = dsl => E.estimateWorkout(dsl, zonesNow(), rpGoal).distanceM / 1000;
+      if (tBase) r.days.forEach(d => { if (d.type !== 'race' && kmOf(d.dsl) > tBase.minKm - 2) d.dsl = E.fillShort(d.dsl, tBase.minKm, d.type === 'easy' || d.type === 'recovery', kmOf); });
       const phase = PH[aw.phase] ? aw.phase : 'build';
-      return { index: i + 1, start, phase, phaseLabel: String(aw.phaseLabel || PH[phase]).slice(0, 30), targetKm: Number(aw.targetKm) || null, down: !!aw.down, days: days.sort((a, b) => a.dow - b.dow) };
+      return { index: i + 1, start, phase, phaseLabel: String(aw.phaseLabel || PH[phase]).slice(0, 30), targetKm: Number(aw.targetKm) || null, down: !!aw.down, days: r.days };
     });
+    const summary = String(res.summary || '');
+    const rpIn = E.parseTime(String(res.rpPace || ''));
+    if (rpIn > 120 && rpIn < 900) rpPace = rpIn;
     if (!weeks.some(w => w.days.length)) throw { code: 'invalid_json', message: 'leer' };
+    if (S.profile.daysPerWeek !== 7) E.ensureRestDay(weeks, S.profile.availability, dsl => E.estimateWorkout(dsl, zonesNow(), rpGoal).distanceM / 1000);
     const phases = [];
     weeks.forEach(w => { const last = phases[phases.length - 1]; if (last && last.id === w.phase && last.name === w.phaseLabel) last.weeks++; else phases.push({ id: w.phase, name: w.phaseLabel, weeks: 1 }); });
-    const rpIn = E.parseTime(String(res.rpPace || ''));
-    const rpPace = rpIn > 120 && rpIn < 900 ? rpIn : goal.targetTime ? goal.targetTime / (goal.distance / 1000) : pred ? pred / (goal.distance / 1000) : 360;
     const plan = {
       id: 'p' + Date.now().toString(36), createdAt: new Date().toISOString(), source: 'ai',
       goal: Object.assign({}, goal), rpPace, predicted: pred,
-      mode: goal.targetTime ? null : W.mode, modeLabel: goal.targetTime ? 'Zielzeit' : MODE_INFO[W.mode][0],
-      aiSummary: String(res.summary || '').slice(0, 1200),
-      template: tpl ? { title: String(tpl.title || 'Vorlage').slice(0, 120), source: String(tpl.source || ''), url: String(tpl.url || '') } : null,
-      skeleton: { phases, reasons: [String(res.summary || '')], startMon: cal[0], total },
+      mode: null, modeLabel: 'Zielzeit',
+      aiSummary: summary.slice(0, 2500),
+      skeleton: { phases, reasons: [summary], startMon: cal[0], total },
       volume: { startKm: 0, peakKm: 0 }, weeks
     };
     E.annotatePlan(plan, zonesNow());
     const kms = weeks.map(w => w.estKm || 0);
     plan.volume = { startKm: kms.find(k => k > 0) || 0, peakKm: Math.max(...kms) };
-    S.plan = plan; S.vorlage = tpl; W.confirmNew = false;
+    S.plan = plan; S.vorlage = null; W.confirmNew = false;
     save(['plan', 'profile', 'vorlage']);
     toast(bad ? `Plan erstellt · ${bad} Einheit(en) mit ungültiger Notation verworfen` : 'Plan erstellt');
   } catch (e) {
@@ -817,7 +766,7 @@ function renderSheet() {
     ${err ? `<p class="note warn">${esc(err)}</p>` : stepsHtml(SHEET.dsl, S.plan.rpPace)}
     ${d.notes ? `<p class="ink2">${esc(d.notes)}</p>` : ''}
     ${done.length ? `<p class="note info">Gelaufen: ${done.map(a => `${esc(a.name || 'Lauf')} ${fmtNum(a.distance / 1000, 1)} km in ${E.fmtTime(a.duration)} (${E.fmtPace(a.duration / (a.distance / 1000))}/km)`).join(', ')}</p>` : ''}
-    <div class="row"><button class="btn primary" data-act="export-day" ${CAP.downloads && !err ? '' : 'disabled'}>Export (FIT)</button></div>
+    <div class="row"><button class="btn primary" data-act="export-day" ${CAP.downloads && !err ? '' : 'disabled'}>Export (FIT)</button>${SHEET.date >= TODAY ? `<button class="btn" data-act="day-coach" ${CAP.sample && !S.coachBusy ? '' : 'disabled'}>Mit Coach ändern</button>` : ''}</div>
     <details id="s-edit" ${SHEET.editOpen ? 'open' : ''}><summary>Einheit bearbeiten</summary><div class="stack" style="margin-top:10px">
       <label class="f">Titel<input type="text" id="s-title" data-s="title" value="${esc(SHEET.title)}"></label>
       <label class="f">Typ<select id="s-type" data-s="type">${TYPES.map(t => `<option value="${t}" ${SHEET.type === t ? 'selected' : ''}>${{ easy: 'Locker', long: 'Langer Lauf', quality: 'Qualität', recovery: 'Regeneration', race: 'Wettkampf' }[t]}</option>`).join('')}</select></label>
@@ -846,6 +795,20 @@ function removeWorkout(date) {
   const before = w.days.length; w.days = w.days.filter(x => x.date !== date);
   if (w.days.length === before) throw new Error('An diesem Tag ist keine Einheit geplant');
   E.annotatePlan(S.plan, zonesNow());
+}
+/** Drag and drop: from today on, not on days already run, races stay on their date */
+function canMove(date) {
+  const w = findWeekForDate(date);
+  if (!w || date < TODAY || date >= S.plan.goal.raceDate || doneFor(date).length) return false;
+  const d = w.days.find(x => x.date === date);
+  return !d || d.type !== 'race';
+}
+function dropWorkout(from, to) {
+  if (from === to || !canMove(from) || !canMove(to)) return;
+  const r = moveWorkout(from, to), w = findWeekForDate(to);
+  S.planUndo = null; // undoing the coach would silently undo this move too
+  save('plan'); render();
+  toast(`Einheit ${r}` + (w.days.length > 6 && S.profile.daysPerWeek !== 7 ? `. Achtung: Woche ${w.index} hat jetzt keinen Ruhetag.` : ''));
 }
 function moveWorkout(from, to) {
   const wf = findWeekForDate(from), wt = findWeekForDate(to);
@@ -916,23 +879,55 @@ function viewCoach() {
   const ck = latestCheckin();
   const rd = ck && ck.date === TODAY ? E.readiness(ck, S.derived.metrics, S.profile.restHR) : null;
   const msgs = S.chat.map(m => `<div class="msg ${m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : 'ai'}">${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : mdLite(m.content)}</div>`).join('');
-  return `<section class="chat">
-    <div class="card"><div class="card-h" style="margin-bottom:8px"><div class="stack" style="gap:2px"><span class="eyebrow">KI-Coach</span><h2>Check-in &amp; Plananpassung</h2></div>
-      <div class="row">${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">Tagesform ${rd.score}</span>` : ''}<button class="btn" data-act="checkin">${rd ? 'Check-in ändern' : 'Check-in'}</button></div></div>
-      <div class="row chat-bar"><select id="chat-pick" aria-label="Gespeicherte Chats" ${S.coachBusy ? 'disabled' : ''}>${S.chats.slice().sort((a, b) => b.updated - a.updated).map(c => `<option value="${c.id}" ${c.id === S.chatId ? 'selected' : ''}>${c.items.length ? esc(chatLabel(c)) : 'Neuer Chat'}</option>`).join('')}</select>
+  return `<div class="coach-h stack"><div class="row" style="justify-content:space-between"><h2>Coach</h2>
+      <div class="row" style="gap:6px">${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">Tagesform ${rd.score}</span>` : ''}<button class="btn" data-act="checkin">${rd ? 'Check-in ändern' : 'Check-in'}</button><button class="btn" data-act="week-review" ${CAP.sample && !S.coachBusy ? '' : 'disabled'}>Woche auswerten</button><button class="btn ghost coach-x" data-act="coach-close" aria-label="Coach schließen">✕</button></div></div>
+      <div class="row chat-bar" style="gap:6px"><select id="chat-pick" aria-label="Gespeicherte Chats" ${S.coachBusy ? 'disabled' : ''}>${S.chats.slice().sort((a, b) => b.updated - a.updated).map(c => `<option value="${c.id}" ${c.id === S.chatId ? 'selected' : ''}>${c.items.length ? esc(chatLabel(c)) : 'Neuer Chat'}</option>`).join('')}</select>
         <button class="btn" data-act="chat-new" ${S.coachBusy || !S.chat.length ? 'disabled' : ''}>Neuer Chat</button>
         ${S.chat.length && !S.coachBusy ? (S.confirmChatDel ? '<button class="btn danger" data-act="chat-del-yes">Wirklich löschen</button><button class="btn ghost" data-act="chat-del-no">Abbrechen</button>' : '<button class="btn ghost" data-act="chat-del">Chat löschen</button>') : ''}</div>
-      ${CAP.sample ? '' : '<div class="row" style="margin-top:4px"><span class="pill warn">Keine KI verbunden</span><button class="btn" data-act="goto" data-tab="daten">KI verbinden</button></div>'}
+      ${CAP.sample || !S.booted ? '' : '<div class="row"><span class="pill warn">Keine KI verbunden</span><button class="btn" data-act="goto" data-tab="daten">KI verbinden</button></div>'}
     </div>
     <div class="msgs" id="msgs">${msgs || `<div class="msg sys">Noch keine Nachrichten. Starte mit einem Check-in oder einer Frage.</div>`}${S.coachBusy ? '<div class="msg ai" id="ai-live"><span class="spin"></span> denkt nach …</div>' : ''}
       ${S.planUndo && !S.coachBusy ? `<div class="msg sys"><button class="btn" data-act="undo-plan">Planänderungen des Coaches rückgängig machen</button></div>` : ''}</div>
-    <div class="stack">
-      <div class="composer"><textarea id="c-input" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
-      ${S.coachBusy ? '<button class="btn" data-act="coach-stop">Stopp</button>' : `<button class="btn primary" data-act="coach-send" ${CAP.sample ? '' : 'disabled'}>Senden</button>`}</div>
-    </div></section>`;
+    <div class="composer"><textarea id="c-input" aria-label="Nachricht an den Coach" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
+      ${S.coachBusy ? '<button class="btn" data-act="coach-stop">Stopp</button>' : `<button class="btn primary" data-act="coach-send" ${CAP.sample ? '' : 'disabled'}>Senden</button>`}</div>`;
 }
+/** Coach column next to every view. Keeps the draft, the focus and the scroll position; no DOM change when nothing changed */
+let coachHtml = '';
+function renderCoach() {
+  const html = viewCoach(); if (html === coachHtml) return;
+  coachHtml = html;
+  const i = $('#c-input'), m = $('#msgs'), draft = i ? i.value : '', focus = i && document.activeElement === i ? [i.selectionStart, i.selectionEnd] : null;
+  const top = m && m.scrollHeight - m.scrollTop - m.clientHeight > 40 ? m.scrollTop : null; // null = was at the end, stays there
+  $('#coach').innerHTML = html;
+  const n = $('#c-input'); n.value = draft;
+  if (focus) { n.focus({ preventScroll: true }); n.setSelectionRange(...focus); }
+  if (top == null) scrollChat(); else $('#msgs').scrollTop = top;
+}
+/** Narrow screens: the coach column is a panel on top of the page */
+function openCoach(on = true) { $('#coach').classList.toggle('open', on); $('#coach-fab').setAttribute('aria-expanded', String(on)); if (on) scrollChat(); }
 
 let coachCtl = null;
+/** Weekly review: the first question comes from the app, the coach evaluates after the answer (see "Wochenrückblick" in coach.md) */
+function startWeekReview() {
+  const mon = E.addDays(E.mondayOf(TODAY), E.dowMon(TODAY) >= 5 ? 0 : -7); // on weekends the current week, otherwise the last one
+  const day = d => fmtDate(E.isoDate(d), { day: '2-digit', month: '2-digit', year: 'numeric' });
+  openChat(null);
+  const c = curChat(), t = Date.now();
+  c.items.push({ role: 'user', content: `Werte meine Trainingswoche vom ${day(mon)} bis ${day(E.addDays(mon, 6))} aus.`, t },
+    { role: 'assistant', content: 'Gern. Bevor ich auf die Zahlen schaue: Wie hat sich die Woche insgesamt angefühlt?', t });
+  c.updated = t; c.title = chatTitle(c);
+  save('chat'); coachInput('');
+}
+function coachInput(text) {
+  openCoach(); renderCoach(); scrollChat();
+  const i = $('#c-input'); i.value = text; i.focus({ preventScroll: true });
+}
+const REVIEW_TOOL = { name: 'save_week_review', description: 'Speichert das Fazit eines Wochenrückblicks. monday = Montag der ausgewerteten Woche (YYYY-MM-DD). Ersetzt einen früheren Rückblick derselben Woche.',
+  inputSchema: { type: 'object', properties: { monday: { type: 'string' }, text: { type: 'string' } }, required: ['monday', 'text'] },
+  execute: async i => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(i.monday) || !String(i.text || '').trim()) throw new Error('monday (YYYY-MM-DD) und text nötig');
+    await userDoc('rueckblick-' + i.monday).set({ datum: TODAY, text: String(i.text) }); return { ok: true };
+  } };
 function coachTools(markChanged) {
   const guard = fn => async input => { markChanged(); const r = fn(input); save('plan'); return r; };
   return [
@@ -984,18 +979,18 @@ async function coachSend(text) {
   log.push({ role: 'user', content: text, t: Date.now() });
   if (conv) { conv.updated = Date.now(); if (!conv.title) conv.title = chatTitle(conv); }
   S.coachBusy = true; S.planUndo = null;
-  render(); scrollChat();
+  renderCoach(); scrollChat();
   coachCtl = new AbortController();
   const history = S.chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12).map(m => ({ role: m.role, content: m.content }));
   while (history.length && history[0].role !== 'user') history.shift();
   let snapshot = null;
   const mark = () => { if (!snapshot) snapshot = JSON.stringify(S.plan); };
-  const opts = { mode: 'coach', signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'); if (el) { el.innerHTML = mdLite(t); scrollChat(); } } };
-  const tools = CAP.tools ? (S.plan ? coachTools(mark) : []).concat(srv()?.connections?.quelle ? intervalsTools() : []) : [];
+  const opts = { mode: 'coach', web: true, signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'); if (el) { el.innerHTML = mdLite(t); scrollChat(); } } };
+  const tools = CAP.tools ? [REVIEW_TOOL].concat(S.plan ? coachTools(mark) : [], srv()?.connections?.quelle ? intervalsTools() : []) : [];
   if (tools.length) opts.tools = tools;
   try {
     const res = await CAP.sample(history, opts); // the server adds system prompt + RAG context
-    log.push({ role: 'assistant', content: res.text, t: Date.now(), sources: res.sources || null });
+    log.push({ role: 'assistant', content: res.text, t: Date.now() });
   } catch (e) {
     if (e && e.text) log.push({ role: 'assistant', content: e.text + (e.code === 'cancelled' ? '\n\n(gestoppt)' : '\n\n(unterbrochen)'), t: Date.now() });
     else if (!e || e.code !== 'cancelled') log.push({ role: 'sys', content: sampleErrText(e), t: Date.now() });
@@ -1003,15 +998,41 @@ async function coachSend(text) {
     S.coachBusy = false;
     if (conv) conv.updated = Date.now();
     if (snapshot) { S.planUndo = snapshot; toast('Coach hat den Plan angepasst'); }
-    save('chat'); render(); scrollChat();
+    save('chat'); if (snapshot) render(); else renderCoach(); // the main view may hold a half-filled form
+    scrollChat();
   }
 }
-function scrollChat() { const el = $('#c-input'); if (el && S.tab === 'coach') el.scrollIntoView({ block: 'end', behavior: 'smooth' }); }
+function scrollChat() { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; }
 
 // ------------------------------------------------------------ view: Daten
 const EF = { dist: '5k', km: '', time: '', date: TODAY };
 const HI = { kind: 'race', dist: 'm', km: '', time: '', date: TODAY };
 let confirmWipe = false;
+function maxHrHints() { return { measuredMax: S.activities.reduce((mx, a) => a.maxHr > mx ? a.maxHr : mx, 0), ageMax: S.profile.age ? Math.round(208 - 0.7 * S.profile.age) : null }; }
+/** Profile fields for the settings and for the questions after the first connection; data-p saves on change */
+function profileFields(pre) {
+  const p = S.profile, G = S.garmin || {}, fixed = v => v ? ' disabled' : '', { measuredMax, ageMax } = maxHrHints();
+  return `<div class="fgrid">
+      <label class="f">Name<input type="text" id="${pre}-name" data-p="name" data-text="1" value="${esc(p.name || '')}" autocomplete="off"></label>
+      <label class="f">Alter (Jahre)<input type="number" id="${pre}-age" data-p="age" value="${p.age || ''}" min="10" max="99" inputmode="numeric"></label>
+      <label class="f">Größe (cm)<input type="number" id="${pre}-height" data-p="heightCm" value="${p.heightCm || ''}" min="120" max="230" inputmode="numeric"></label>
+      <label class="f">Gewicht (kg)<input type="number" id="${pre}-weight" data-p="weightKg" value="${p.weightKg || ''}" min="30" max="200" step="0.1" inputmode="decimal"></label>
+      <label class="f">Max-HF<input type="number" id="${pre}-max" data-p="maxHR" value="${G.maxHr || p.maxHR || ''}"${fixed(G.maxHr)} placeholder="${measuredMax || ageMax || ''}" inputmode="numeric"></label>
+      <label class="f">Ruhe-HF<input type="number" id="${pre}-rest" data-p="restHR" value="${G.restHr || p.restHR || ''}"${fixed(G.restHr)} inputmode="numeric"></label>
+    </div>`;
+}
+function openProfileForm() {
+  $('#overlay').innerHTML = `<div class="sheet-bg" data-act="close-pf"><div class="sheet" id="pf" role="dialog" aria-modal="true" aria-label="Nutzerprofil">
+    <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">Intervals.icu verbunden</span><button class="btn ghost" data-act="close-pf-btn" aria-label="Schließen">✕</button></div>
+    <h2>Erzähl kurz etwas über dich</h2>
+    <p class="small muted">Damit rechnen Coach und Trainingsplan. Deine Aktivitäten werden währenddessen geladen. Was du nicht weißt, lässt du leer; alles lässt sich später in den Einstellungen ändern.</p>
+    ${profileFields('q')}
+    <p class="small muted">Max-HF und Ruhe-HF: Liefert deine Uhr eigene Werte, gelten diese.</p>
+    <div class="row"><button class="btn primary" data-act="close-pf-btn">Fertig</button></div>
+  </div></div>`;
+  $('#q-name').focus();
+}
+function closeProfileForm() { document.activeElement.blur(); $('#overlay').innerHTML = ''; render(); } // blur: a half-typed field still saves
 function viewDaten() {
   const p = S.profile, acts = S.activities.slice().reverse();
   const runs = S.activities.filter(a => a.sport === 'run');
@@ -1020,18 +1041,10 @@ function viewDaten() {
   const fixed = v => v ? ' disabled' : '';
   const opt = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`;
   const distOpts = cur => `${opt('5k', '5 km', cur)}${opt('10k', '10 km', cur)}${opt('hm', 'Halbmarathon', cur)}${opt('m', 'Marathon', cur)}${opt('custom', 'Andere', cur)}`;
-  const measuredMax = S.activities.reduce((mx, a) => a.maxHr > mx ? a.maxHr : mx, 0);
-  const ageMax = p.age ? Math.round(208 - 0.7 * p.age) : null;
+  const { measuredMax, ageMax } = maxHrHints();
   const bmi = p.heightCm && p.weightKg ? p.weightKg / Math.pow(p.heightCm / 100, 2) : null;
   return `<section class="card stack" style="gap:12px"><div><span class="eyebrow">Einstellungen</span><h2>Nutzerprofil</h2></div>
-    <div class="fgrid">
-      <label class="f">Name<input type="text" id="p-name" data-p="name" data-text="1" value="${esc(p.name || '')}" autocomplete="off"></label>
-      <label class="f">Alter (Jahre)<input type="number" id="p-age" data-p="age" value="${p.age || ''}" min="10" max="99" inputmode="numeric"></label>
-      <label class="f">Größe (cm)<input type="number" id="p-height" data-p="heightCm" value="${p.heightCm || ''}" min="120" max="230" inputmode="numeric"></label>
-      <label class="f">Gewicht (kg)<input type="number" id="p-weight" data-p="weightKg" value="${p.weightKg || ''}" min="30" max="200" step="0.1" inputmode="decimal"></label>
-      <label class="f">Max-HF<input type="number" id="p-max" data-p="maxHR" value="${G.maxHr || p.maxHR || ''}"${fixed(G.maxHr)} placeholder="${measuredMax || ageMax || ''}" inputmode="numeric"></label>
-      <label class="f">Ruhe-HF<input type="number" id="p-rest" data-p="restHR" value="${G.restHr || p.restHR || ''}"${fixed(G.restHr)} inputmode="numeric"></label>
-    </div>
+    ${profileFields('p')}
     <div class="small muted stack" style="gap:2px">
       ${measuredMax && !G.maxHr ? `<span>Höchste gemessene HF in deinen Aktivitäten: <b class="mono">${measuredMax}</b> (gemessen; die echte Max-HF kann höher liegen).</span>` : ''}
       ${ageMax && !G.maxHr ? `<span>Altersformel (Tanaka): <b class="mono">${ageMax}</b> (geschätzt, Streuung ±10 Schläge).</span>` : ''}
@@ -1102,37 +1115,17 @@ function connRow(name, ok, action, extra, words) {
   const [yes, no] = words || ['verbunden', 'nicht verbunden'];
   return `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding-block:10px"><div class="row" style="gap:10px"><b>${name}</b><span class="pill ${ok ? 'good' : 'neutral'}">${ok ? yes : no}</span>${extra || ''}</div><div class="row">${action}</div></div>`;
 }
-const KB = { busy: false };
 function connectionsHtml() {
   const sv = srv();
   const c = (sv && sv.connections) || {};
-  let ai;
-  if (!sv) ai = connRow('Claude-Konto', !!CAP.sample, '', '', ['angemeldet', 'nicht angemeldet']);
-  else {
-    const a = sv.ai || {};
-    const kv = (k, v) => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding-block:8px"><span class="ink2">${k}</span><span class="mono small">${v}</span></div>`;
-    ai = `${connRow('KI', a.active, '', '', ['aktiv', 'nicht konfiguriert'])}
-      ${kv('Modell', esc(a.model || '–'))}${kv('Endpunkt', esc(a.style === 'claude-cli' ? 'Claude-Abo über Claude Code (lokal)' : (a.style === 'anthropic' ? 'Claude Messages · ' : 'OpenAI-kompatibel · ') + (a.host || '–')))}
-      ${kv('Wissensbasis', `${a.knowledgeFiles || 0} Dateien · ${a.knowledgeChunks || 0} Abschnitte`)}${kv('Suche', a.embeddings ? 'Embeddings + BM25' : 'BM25')}
-      <div class="row" style="margin-top:10px"><button class="btn" data-act="kb-rebuild" ${KB.busy ? 'disabled' : ''}>Wissensbasis neu aufbauen</button></div>`;
-  }
   const when = t => t ? `<span class="small muted">${esc(new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</span>` : '';
   const gm = sv ? connRow('Intervals.icu' + (c.quelleName ? ` <span class="small muted">${esc(c.quelleName)}</span>` : ''), c.quelle,
       c.quelle ? `<button class="btn" data-act="gm-sync" ${GM.busy ? 'disabled' : ''}>${GM.busy ? '<span class="spin"></span>' : 'Synchronisieren'}</button><button class="btn" data-act="gm-disconnect" ${GM.busy ? 'disabled' : ''}>Trennen</button>` : '',
       c.quelleLastSync ? ' ' + when(c.quelleLastSync) : '')
     + (c.quelle ? `<p class="small muted" style="margin-top:8px">Synchronisieren holt neue Aktivitäten und legt die geplanten Einheiten der nächsten 14 Tage als Workouts („LW · …“) in deinen Intervals.icu-Kalender; von dort gehen sie an deine Uhr. Geänderte Einheiten werden ersetzt, nichts doppelt; eigene Workouts bleiben unberührt. ${c.quelleLastUpload ? 'Zuletzt gesendet: ' + esc(new Date(c.quelleLastUpload).toLocaleString('de-DE')) : ''}</p>` : `<div style="margin-top:8px">${gmConnectHtml()}</div>`) : '';
   return `<section class="card"><h3 style="margin-bottom:6px">Verbindungen</h3><div>
-    <div><div class="eyebrow" style="margin-top:6px">Trainingsdaten</div>${gm}${sv ? `<p class="small" style="margin-top:8px"><a class="btn" href="/api/vault.zip" download>Vault herunterladen</a></p>` : ''}${sv && sv.account ? `<p class="small" style="margin-top:8px">${esc(sv.account.email)} · <button class="btn" data-act="logout">Abmelden</button></p>` : ''}${sv && sv.dataDir ? `<p class="small muted" style="margin-top:8px">Vault: <span class="mono">${esc(sv.dataDir)}</span></p>` : ''}${sv && sv.problems && sv.problems.length ? `<p class="small" style="margin-top:8px;color:var(--bad)">Nicht gelesen:<br>${sv.problems.map(esc).join('<br>')}</p>` : ''}</div>
+    <div><div class="eyebrow" style="margin-top:6px">Trainingsdaten</div>${gm}${sv && sv.account ? `<p class="small" style="margin-top:8px">${esc(sv.account.email)}</p>` : ''}</div>
   </div></section>`;
-}
-async function kbRebuild() {
-  KB.busy = true; render();
-  try {
-    const r = await fetch('/api/knowledge', { method: 'POST' }); const j = await r.json();
-    const me = await (await fetch('/api/me')).json(); Object.assign(srv(), { ai: me.ai });
-    toast(`Wissensbasis: ${j.chunks} Abschnitte`);
-  } catch (e) { toast('Neuaufbau fehlgeschlagen'); }
-  KB.busy = false; render();
 }
 async function reloadFromServer() { await loadStored(); derive(); render(); }
 
@@ -1140,7 +1133,6 @@ async function reloadFromServer() { await loadStored(); derive(); render(); }
 const GM = { busy: false };
 function gmButtons() {
   const box = $('#gm-btns'); const sv = srv();
-  const out = $('#logout-btns'); if (out) out.hidden = !(sv && sv.account);
   if (!box) return;
   box.hidden = !(sv && sv.connections && sv.connections.quelle);
   const b = box.querySelector('button');
@@ -1156,7 +1148,7 @@ function gmConnectHtml() {
       <li>In den <a href="https://intervals.icu/settings" target="_blank" rel="noopener">Einstellungen</a> ganz unten unter „Developer Settings“ einen API-Schlüssel erzeugen und hier eintragen.</li>
     </ol>
     <input id="gmc-key" type="password" placeholder="API-Schlüssel" autocomplete="off" aria-label="API-Schlüssel">
-    <button class="btn primary" data-act="gm-connect" ${GMC.busy ? 'disabled' : ''}>${GMC.busy ? '<span class="spin"></span> prüft …' : 'Verbinden'}</button>${GMC.err ? `<p class="small" style="color:var(--bad)">${esc(GMC.err)}</p>` : ''}</div>`;
+    <button class="btn primary" style="justify-self:start;align-self:start" data-act="gm-connect" ${GMC.busy ? 'disabled' : ''}>${GMC.busy ? '<span class="spin"></span> prüft …' : 'Verbinden'}</button>${GMC.err ? `<p class="small" style="color:var(--bad)">${esc(GMC.err)}</p>` : ''}</div>`;
 }
 async function refreshMe() { const me = await (await fetch('/api/me')).json(); Object.assign(srv(), { connections: me.connections }); }
 async function gmConnect() {
@@ -1167,7 +1159,9 @@ async function gmConnect() {
     const r = await fetch('/api/quelle/verbinden', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Fehler');
-    await refreshMe(); GMC.busy = false; gmButtons(); toast('Intervals.icu verbunden' + (j.name ? ': ' + j.name : '')); return gmSync();
+    await refreshMe(); GMC.busy = false; gmButtons(); toast('Intervals.icu verbunden' + (j.name ? ': ' + j.name : ''));
+    if (!S.profile.age && !S.profile.heightCm && !S.profile.weightKg) openProfileForm();
+    return gmSync();
   } catch (e) { GMC.err = e.message; }
   GMC.busy = false; render();
 }
@@ -1219,8 +1213,9 @@ function distFrom(sel, km) { return sel === 'custom' ? (parseFloat(String(km).re
 function render() {
   const main = $('#main');
   $$('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === S.tab)));
-  const v = S.tab === 'heute' ? viewHeute() : S.tab === 'kalender' ? viewKalender() : S.tab === 'plan' ? viewPlan() : S.tab === 'coach' ? viewCoach() : viewDaten();
+  const v = S.tab === 'heute' ? viewHeute() : S.tab === 'kalender' ? viewKalender() : S.tab === 'plan' ? viewPlan() : viewDaten();
   main.innerHTML = `<div class="view">${v}</div>`;
+  renderCoach();
   gmButtons();
   if (S.tab === 'heute') {
     bindChart('fit', CHART_DATA.fit || [], r => `<b>${esc(fmtDate(r.date))}</b><br>Fitness ${fmtNum(r.ctl)} · Ermüdung ${fmtNum(r.atl)} · Form ${fmtNum(r.tsb)}`, 'line');
@@ -1239,20 +1234,23 @@ function bindDrop() {
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act],[data-tab]');
   if (!el) return;
-  if (el.classList.contains('tab')) { S.tab = el.dataset.tab; SHEET = null; renderSheet(); render(); window.scrollTo(0, 0); return; }
+  if (el.classList.contains('tab')) { S.tab = el.dataset.tab; SHEET = null; openCoach(false); renderSheet(); render(); window.scrollTo(0, 0); return; }
   const act = el.dataset.act;
   // overlay backdrop closes only on direct backdrop click
-  if ((act === 'close-sheet' || act === 'close-ck' || act === 'close-act') && e.target !== el) return;
+  if ((act === 'close-sheet' || act === 'close-ck' || act === 'close-act' || act === 'close-pf') && e.target !== el) return;
   switch (act) {
-    case 'goto': S.tab = el.dataset.tab; SHEET = null; CK = null; renderSheet(); render(); window.scrollTo(0, 0); break;
+    case 'coach-open': openCoach(); { const i = $('#c-input'); if (i) i.focus({ preventScroll: true }); } break;
+    case 'coach-close': openCoach(false); break;
+    case 'goto': S.tab = el.dataset.tab; SHEET = null; CK = null; openCoach(false); renderSheet(); render(); window.scrollTo(0, 0); break;
     case 'open-day': if (S.plan) openDay(el.dataset.date); break;
     case 'close-sheet': case 'close-sheet-btn': SHEET = null; renderSheet(); break;
     case 'checkin': openCheckin(); break;
     case 'close-ck': case 'close-ck-btn': CK = null; renderCheckin(); break;
+    case 'close-pf': case 'close-pf-btn': closeProfileForm(); break;
     case 'save-ck': saveCheckin(); render(); toast('Check-in gespeichert'); break;
     case 'save-ck-coach': {
       const c = saveCheckin(); const r = E.readiness(c, S.derived.metrics, S.profile.restHR);
-      S.tab = 'coach'; render();
+      render(); openCoach();
       coachSend(`Check-in heute: Schlaf ${c.sleep}/5, Müdigkeit ${c.fatigue}/5, Beine ${c.soreness}/5, Stress ${c.stress}/5, Motivation ${c.motivation}/5${c.pain ? ', Schmerzen' : ''}${c.note ? '. ' + c.note : ''}. Tagesform ${r.score}/100. Passt das heutige Training so?`);
       break;
     }
@@ -1263,8 +1261,6 @@ document.addEventListener('click', e => {
     case 'new-plan-yes': S.plan = null; S.vorlage = null; W.confirmNew = false; S.planUndo = null; save(['plan', 'vorlage']); render(); break;
     case 'suggest-yes': W.target = E.fmtTime(W.suggest.time); W.suggest = null; makePlanAI(); break;
     case 'suggest-no': W.suggest = null; render(); { const f = $('#w-target'); if (f) f.focus(); } break;
-    case 'pre-yes': W.preCheck.ok = true; makePlanAI(); break;
-    case 'pre-no': W.preCheck = null; render(); break;
     case 'toggle-past': W.showPast = !W.showPast; render(); break;
     case 'export-plan': exportDays(null, `laufwerk-${E.safeName(S.plan.goal.name)}-plan.zip`); break;
     case 'export-week': { const n = Number(el.dataset.week); exportDays((d, w) => w.index === n, `laufwerk-woche-${n}.zip`); break; }
@@ -1275,20 +1271,25 @@ document.addEventListener('click', e => {
     case 'del-day-no': SHEET.confirmDel = false; renderSheet(); break;
     case 'del-day-yes': try { removeWorkout(SHEET.date); SHEET = null; renderSheet(); save('plan'); render(); toast('Ruhetag eingetragen'); } catch (err) { toast(err.message); } break;
     case 'coach-send': { const i = $('#c-input'); const v = i.value; i.value = ''; coachSend(v); break; }
+    case 'week-review': startWeekReview(); break;
+    case 'day-coach': {
+      const { day } = E.planDayByDate(S.plan, SHEET.date);
+      SHEET = null; renderSheet(); openChat(null);
+      coachInput(`Ändere die Einheit am ${fmtDate(day.date, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })} („${day.title}“): `); break;
+    }
     case 'coach-stop': if (coachCtl) coachCtl.abort(); break;
-    case 'chat-new': S.confirmChatDel = false; openChat(null); save('chat'); render(); break;
-    case 'chat-del': S.confirmChatDel = true; render(); break;
-    case 'chat-del-no': S.confirmChatDel = false; render(); break;
+    case 'chat-new': S.confirmChatDel = false; openChat(null); save('chat'); renderCoach(); break;
+    case 'chat-del': S.confirmChatDel = true; renderCoach(); break;
+    case 'chat-del-no': S.confirmChatDel = false; renderCoach(); break;
     case 'gm-connect': gmConnect(); break;
     case 'gm-disconnect': gmDisconnect(); break;
-    case 'logout': fetch('/api/auth/logout', { method: 'POST' }).then(() => location.reload()); break;
-    case 'chat-del-yes': S.confirmChatDel = false; S.chats = S.chats.filter(c => c.id !== S.chatId); openChat((S.chats.slice().sort((a, b) => b.updated - a.updated)[0] || {}).id); save('chat'); render(); toast('Chat gelöscht'); break;
+    case 'chat-del-yes': S.confirmChatDel = false; S.chats = S.chats.filter(c => c.id !== S.chatId); openChat(null); save('chat'); render(); toast('Chat gelöscht'); break;
     case 'undo-plan': if (S.planUndo) { S.plan = JSON.parse(S.planUndo); S.planUndo = null; save('plan'); render(); toast('Planänderungen zurückgenommen'); } break;
     case 'pb-accept': { const c = pbList().find(x => x.act === el.dataset.k); if (c) pbTake(c.act, c.distance, c.time); break; }
     case 'pb-edit': { const c = pbList().find(x => x.act === el.dataset.k); if (c) { PB = { k: c.act, km: String(c.distance / 1000).replace('.', ','), time: E.fmtTime(c.time) }; render(); } break; }
     case 'pb-cancel': PB = null; render(); break;
     case 'pb-save': {
-      const distance = (parseFloat(String(PB.km).replace(',', '.')) || 0) * 1000, time = E.parseTime(PB.time);
+      const distance = (parseFloat(String(PB.km).replace(',', '.')) || 0) * 1000, time = E.parseRaceTime(PB.time, distance);
       if (!(distance > 0) || !(time > 0)) { toast('Bitte Strecke und Zeit angeben.'); break; }
       pbTake(el.dataset.k, distance, time); break;
     }
@@ -1298,7 +1299,7 @@ document.addEventListener('click', e => {
       save('profile'); render(); break;
     }
     case 'add-effort': {
-      const distance = distFrom(EF.dist, EF.km), time = E.parseTime(EF.time);
+      const distance = distFrom(EF.dist, EF.km), time = E.parseRaceTime(EF.time, distance);
       if (!(distance > 0) || !(time > 0)) { toast('Bitte Strecke und Zeit angeben.'); break; }
       S.profile.efforts = (S.profile.efforts || []).concat([{ distance, time, date: EF.date, source: 'manual' }]);
       EF.time = ''; derive(); save('profile'); render(); toast('Bestleistung gespeichert'); break;
@@ -1310,7 +1311,7 @@ document.addEventListener('click', e => {
     }
     case 'add-hist': {
       const distance = distFrom(HI.dist, HI.km); if (!(distance > 0) || !HI.date) { toast('Bitte Strecke und Datum angeben.'); break; }
-      const t = HI.time ? E.parseTime(HI.time) : null;
+      const t = HI.time ? E.parseRaceTime(HI.time, distance) : null;
       S.profile.history = (S.profile.history || []).concat([{ kind: HI.kind, distance, date: HI.date, time: t > 0 ? t : null }]);
       if (HI.kind === 'race' && t > 0) S.profile.efforts = (S.profile.efforts || []).concat([{ distance, time: t, date: HI.date, source: 'manual' }]);
       HI.time = ''; derive(); save('profile'); render(); toast('Eintrag gespeichert'); break;
@@ -1328,18 +1329,35 @@ document.addEventListener('click', e => {
     case 'cal-prev': CAL.month = shiftMonth(CAL.month, -1); render(); break;
     case 'cal-next': CAL.month = shiftMonth(CAL.month, 1); render(); break;
     case 'cal-today': CAL.month = TODAY.slice(0, 7); render(); break;
-    case 'kb-rebuild': kbRebuild(); break;
     case 'wipe': confirmWipe = true; render(); break;
     case 'wipe-no': confirmWipe = false; render(); break;
     case 'wipe-yes':
       confirmWipe = false; S.activities = []; S.plan = null; S.vorlage = null; S.checkins = []; S.chats = []; openChat(null); S.profile = Object.assign({}, DEFAULT_PROFILE);
-      save(['activities', 'plan', 'vorlage', 'checkins', 'chat', 'profile']); derive(); render(); toast('Alle Daten gelöscht'); break;
+      save(['activities', 'plan', 'vorlage', 'checkins', 'chat', 'profile', 'rueckblicke']); derive(); render(); toast('Alle Daten gelöscht'); break;
   }
 });
 
+// shortcut: native drag and drop is made for the mouse; on phones use "Verschieben auf" in the session, pointer events if touch is needed
+let DRAG = null;
+const dropCell = e => DRAG && e.target.closest ? e.target.closest('[data-drop]') : null;
+const clearDrop = () => $$('.drop-on').forEach(x => x.classList.remove('drop-on'));
+document.addEventListener('dragstart', e => {
+  const el = e.target.closest && e.target.closest('[draggable][data-date]'); if (!el) return;
+  DRAG = el.dataset.date; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-laufwerk', DRAG); // not text: the chat input would take it
+});
+document.addEventListener('dragover', e => {
+  const c = dropCell(e); clearDrop(); if (!c) return;
+  e.preventDefault(); if (c.dataset.drop !== DRAG) c.classList.add('drop-on');
+});
+document.addEventListener('drop', e => {
+  const c = dropCell(e); if (!c) return;
+  e.preventDefault(); const from = DRAG; DRAG = null; dropWorkout(from, c.dataset.drop);
+});
+document.addEventListener('dragend', () => { DRAG = null; clearDrop(); });
+
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.w != null) { W[t.dataset.w] = t.value; W.preCheck = null; W.suggest = null; }
+  if (t.dataset.w != null) { W[t.dataset.w] = t.value; W.suggest = null; }
   if (t.dataset.s != null && SHEET) SHEET[t.dataset.s] = t.value;
   if (t.dataset.ef != null) EF[t.dataset.ef] = t.value;
   if (t.dataset.pb != null && PB) PB[t.dataset.pb] = t.value;
@@ -1348,7 +1366,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.id === 'chat-pick') { if (!S.coachBusy) { S.confirmChatDel = false; openChat(t.value); save('chat'); render(); scrollChat(); } return; }
+  if (t.id === 'chat-pick') { if (!S.coachBusy) { S.confirmChatDel = false; openChat(t.value); save('chat'); renderCoach(); scrollChat(); } return; }
   if (t.id === 'imp-file') { handleFiles(Array.from(t.files || [])); t.value = ''; return; }
   if (t.dataset.w != null && (t.tagName === 'SELECT' || t.type === 'date' || t.dataset.w === 'target' || t.dataset.w === 'wish')) render();
   if (t.dataset.s != null && SHEET && (t.dataset.s === 'dsl' || t.dataset.s === 'moveTo' || t.dataset.s === 'type')) renderSheet();
@@ -1365,6 +1383,8 @@ document.addEventListener('toggle', e => { if (e.target.id === 's-edit' && SHEET
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && ACT) { ACT = null; renderAct(); return; }
   if (e.key === 'Escape' && (SHEET || CK)) { SHEET = null; CK = null; renderSheet(); renderCheckin(); }
+  else if (e.key === 'Escape' && $('#pf')) closeProfileForm();
+  else if (e.key === 'Escape') openCoach(false);
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'c-input') { e.preventDefault(); const v = e.target.value; e.target.value = ''; coachSend(v); }
 });
 $$('.tab').forEach(t => t.addEventListener('keydown', e => {
@@ -1375,11 +1395,12 @@ $$('.tab').forEach(t => t.addEventListener('keydown', e => {
 // ------------------------------------------------------------ boot
 (function boot() {
   const hash = (location.hash || '').slice(1);
-  if (['heute', 'kalender', 'plan', 'coach', 'daten', 'einstellungen'].includes(hash)) S.tab = hash === 'einstellungen' ? 'daten' : hash;
-  derive(); render();
+  if (['heute', 'kalender', 'plan', 'coach', 'daten', 'einstellungen'].includes(hash)) S.tab = hash === 'einstellungen' ? 'daten' : hash === 'coach' ? 'heute' : hash;
+  new ResizeObserver(([x]) => document.documentElement.style.setProperty('--top', x.target.offsetHeight + 'px')).observe($('.top'));
+  derive(); render(); if (hash === 'coach') openCoach();
   initCapabilities().then(loadStored).then(found => {
     if (found) derive();
-    render();
+    S.booted = true; render();
     setSync('synchronisiert');
   }).catch(err => { console.warn(err); setSync('Server nicht erreichbar'); toast('Laufwerk-Server nicht erreichbar – Seite neu laden, wenn er läuft.'); });
 })();

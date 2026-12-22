@@ -5,7 +5,8 @@ import './tmpdata';
 import * as S from '../lib/store';
 import { readNote, isoWeek } from '../lib/vault';
 import { mergeAndStore, loadActivities } from '../lib/activities';
-import { rebuildKnowledge } from '../lib/knowledge';
+import { rebuildKnowledge, paceCheck } from '../lib/knowledge';
+import { retrieve } from '../lib/rag';
 import E from '../lib/engine';
 
 test('generated notes: weeks, Belastung, Leistung, Historie, races', () => S.runAs('k', () => {
@@ -62,4 +63,41 @@ test('generated notes: weeks, Belastung, Leistung, Historie, races', () => S.run
   for (const r of races) assert.match(hi, new RegExp(`\\[\\[${r.date} 10 km\\]\\]`));
   const rn = readNote(S.vaultPath('Wettkämpfe', `${races[0].date} 10 km.md`))!;
   assert.match(rn.data.aktivitaet, new RegExp(`\\[\\[${races[0].date} Stadtlauf`));
+}));
+
+test('plan against actual: easy runs are judged by pace, structured ones by their laps', () => {
+  const z = E.computeState([], { efforts: [{ distance: 10000, time: 2280, date: '2026-01-01' }] }, '2026-02-01', null).zones;
+  const fast = E.resolveTarget({ type: 'zone', zone: 2 }, z).fast;
+  const run = (pace: number): any => ({ distance: 10000, duration: pace * 10 });
+  assert.equal(paceCheck('RUN 10km Z2', run(fast + 20), z), 'locker genug');
+  assert.match(paceCheck('RUN 10km Z2', run(fast - 20), z), /^20 s\/km schneller/);
+  assert.match(paceCheck('RUN 8km Z2; 6x(20s Z6, 1min Z1)', run(fast - 20), z), /schneller/); // strides do not make it a hard session
+  assert.match(paceCheck('WU 15min Z2; 5x(1000m Z5, 2min Z1); CD 10min Z1', run(fast), z), /Runden/);
+  assert.equal(paceCheck('kaputt', run(fast), z), '');
+});
+
+test('weekly review: plan section covers last and current week, the latest review reaches the coach', () => S.runAs('wr', async () => {
+  const today = E.isoDate(new Date()), mon = E.isoDate(E.mondayOf(today)), last = E.isoDate(E.addDays(mon, -7));
+  const day = (date: string, title: string) => ({ date, dow: E.dowMon(date), type: 'easy', title, dsl: 'RUN 10km Z2', notes: '', estKm: 10, estMin: 50 });
+  const tue = E.isoDate(E.addDays(last, 1)), wed = E.isoDate(E.addDays(last, 2));
+  S.setDoc('profile', { profile: { efforts: [{ distance: 10000, time: 2280, date: last }] } });
+  S.setDoc('plan', { plan: { goal: { name: 'M', distance: 42195, raceDate: E.isoDate(E.addDays(today, 60)) }, rpPace: 240, skeleton: { phases: [] }, weeks: [{ index: 1, start: last, days: [day(last, 'Montagslauf'), day(tue, 'Ausfall')] }, { index: 2, start: mon, days: [] }] } });
+  const act = (date: string) => ({ date, start: date + 'T07:00:00Z', sport: 'run', name: 'Lauf', distance: 11000, duration: 3600, source: 't' });
+  mergeAndStore([act(last), act(wed)] as any);
+  const body = readNote(S.vaultPath('Plan.md'))!.body;
+  assert.match(body, new RegExp(`Woche ab ${last}: geplant 20,0 km, gelaufen 22,0 km`));
+  assert.match(body, /geplant Montagslauf .* → gelaufen 11,0 km/);
+  assert.match(body, /geplant Ausfall .* → nicht gelaufen/);
+  assert.match(body, new RegExp(`- ${wed} \\(Mi\\): ohne Planeinheit gelaufen`));
+
+  S.setDoc('rueckblick-' + E.isoDate(E.addDays(last, -7)), { datum: last, text: 'ALTER Schwerpunkt' });
+  S.setDoc('rueckblick-' + wed, { datum: today, text: '# Urteil\nSchwerpunkt: lockere Läufe bremsen' }); // any day of the week ends in the same note
+  const n = readNote(S.vaultPath('Rückblicke', `Rückblick ${isoWeek(last)}.md`))!;
+  assert.equal(n.data.von, last);
+  const { context } = await retrieve('xyz', 'coach');
+  assert.match(context, /lockere Läufe bremsen/);
+  assert.doesNotMatch(context, /ALTER/);
+  S.deleteDoc('rueckblicke');
+  assert.equal(fs.readdirSync(S.vaultPath('Rückblicke')).length, 0);
+  assert.ok(S.DOC_NAMES.test('rueckblick-' + mon) && !S.DOC_NAMES.test('rueckblick-../x'));
 }));

@@ -70,6 +70,11 @@
     if (p.length === 2) return p[0] * 60 + p[1];
     return p[0] * 60;
   }
+  /** Race time for a distance: "2:55" for a marathon means h:mm, not mm:ss (faster than 2:30/km is impossible) */
+  function parseRaceTime(str, distance) {
+    const t = parseTime(str);
+    return String(str).trim().split(':').length === 2 && distance > 0 && t / (distance / 1000) < 150 ? t * 60 : t;
+  }
   function paceToSpeed(secPerKm) { return 1000 / secPerKm; }
   function speedToPace(mps) { return 1000 / mps; }
 
@@ -1088,64 +1093,82 @@
     return { score: s, level, advice, why };
   }
 
-  // ------------------------------------------------ 11. Plan templates
-  /** laufszene.de plans: [distance, goal time in min, path]; only addresses, content is loaded at runtime */
-  const LS = 'https://www.laufszene.de/trainingsplan/trainingsplane-fur-';
-  const TEMPLATE_CATALOG = [
-    [10000, 34, '10-km/10-km-in-34-min'], [10000, 36, '10-km/10-km-in-36-min/'], [10000, 38, '10-km/10-km-in-38-min'],
-    [10000, 40, '10-km/10-km-in-40-min'], [10000, 42, '10-km/10-km-in-42-min'], [10000, 46, '10-km/10-km-in-46-min'],
-    [10000, 46, '10-km/10-km-in-46-min-2/'], [10000, 50, '10-km/10-km-in-50-min'],
-    [21097.5, 75, 'halbmarathon/hm-in-115-std/'], [21097.5, 80, 'halbmarathon/hm-in-120-std/'], [21097.5, 85, 'halbmarathon/halbmarathon-in-125-std/'],
-    [21097.5, 90, 'halbmarathon/hm-in-130std/'], [21097.5, 95, 'halbmarathon/hm-in-135-std/'], [21097.5, 100, 'halbmarathon/hm-in-140-std/'],
-    [21097.5, 105, 'halbmarathon/hm-in-145-std/'],
-    [42195, 160, 'marathon/marathon-in-240-std/'], [42195, 170, 'marathon/marathon-in-250-std/'], [42195, 180, 'marathon/marathon-in-300-std/'],
-    [42195, 195, 'marathon/marathon-in-315-std/'], [42195, 210, 'marathon/marathon-in-330-std/'], [42195, 225, 'marathon/marathon-in-345-std/'],
-    [42195, 240, 'marathon/marathon-in-400-std/']
-  ].map(([distance, min, path]) => ({ distance, time: min * 60, url: LS + path, source: 'laufszene.de' }));
-
-  /** Catalog plan with the goal time closest to targetSec (first wins on a tie); null for other distances */
-  function pickTemplate(distance, targetSec) {
-    const c = TEMPLATE_CATALOG.filter(t => Math.abs(t.distance - distance) < 1);
-    if (!c.length || !(targetSec > 0)) return null;
-    return c.reduce((best, t) => Math.abs(t.time - targetSec) < Math.abs(best.time - targetSec) ? t : best);
-  }
-
-  /** Checks an AI-read template; returns an error text or null */
-  function validateTemplate(t) {
-    if (!t || !Array.isArray(t.weeks) || !t.weeks.length) return 'Vorlage ohne Wochen';
-    for (let i = 0; i < t.weeks.length; i++) {
-      const w = t.weeks[i];
-      if (Number(w.index) !== i + 1) return `Wochen nicht lückenlos: Woche ${i + 1} fehlt oder steht falsch`;
-      for (const d of w.days || []) {
-        if (!(d.dow >= 0 && d.dow <= 6)) return `Woche ${i + 1}: ungültiger Wochentag ${d.dow}`;
-        const err = validateDsl(d.dsl);
-        if (err) return `Woche ${i + 1}, ${DOW_DE[d.dow]}: ${err} („${d.dsl}“)`;
-      }
-    }
-    const p = t.prerequisites || {};
-    if (p.raceTime != null && !(p.raceDistance > 0 && p.raceTime > p.raceDistance / 7 && p.raceTime < p.raceDistance * 1.2)) return 'Voraussetzung: Wettkampfzeit unplausibel';
-    if (p.weeklyKmMin != null && !(p.weeklyKmMin > 0 && p.weeklyKmMin < 300 && (p.weeklyKmMax == null || p.weeklyKmMax >= p.weeklyKmMin))) return 'Voraussetzung: Wochenumfang unplausibel';
-    if (p.sessionsPerWeek != null && !(p.sessionsPerWeek >= 1 && p.sessionsPerWeek <= 14)) return 'Voraussetzung: Einheiten pro Woche unplausibel';
-    return null;
-  }
-
-  /** Template prerequisites the athlete does not meet: [{ what, need, have }] (state = computeState result) */
-  function checkPrerequisites(pre, state, profile) {
-    const out = [];
-    if (!pre) return out;
-    if (pre.raceDistance > 0 && pre.raceTime > 0) {
-      const pred = state.perf ? predictRace(pre.raceDistance, state.perf, state.metrics.kmWeekAvg4, state.efforts) : null;
-      if (!pred || pred > pre.raceTime) out.push({ what: 'Leistung', need: `${distLabel(pre.raceDistance)} in ${fmtTime(pre.raceTime)}`, have: pred ? `Prognose ${fmtTime(pred)}` : 'unbekannt' });
-    }
-    const km = Math.max(state.metrics.kmWeekAvg4 || 0, state.metrics.kmWeekAvg12 || 0); // one easy week must not trip the check
-    if (pre.weeklyKmMin > 0 && km < pre.weeklyKmMin) out.push({ what: 'Wochenumfang', need: `${pre.weeklyKmMin}${pre.weeklyKmMax ? '–' + pre.weeklyKmMax : ''} km/Woche`, have: `${Math.round(km)} km/Woche` });
-    if (pre.sessionsPerWeek > 0 && profile.daysPerWeek && profile.daysPerWeek < pre.sessionsPerWeek) out.push({ what: 'Einheiten', need: `${pre.sessionsPerWeek} pro Woche`, have: `${profile.daysPerWeek} Lauftage` });
-    return out;
-  }
-
+  // ------------------------------------------------ 11. Plan checks and volume
   /** Calendar weeks N vs template weeks T: build-up weeks before the template, or the template week to start in */
   function templateWeekMap(N, T) {
     return { buildWeeks: Math.max(0, N - T), fromWeek: Math.max(1, T - N + 1) };
+  }
+
+  const AV_RANK = { much: 3, little: 1, none: 0 }; // not set = 2 (flexible)
+  const avRank = (av, dow) => { const v = av && av[dow]; return v in AV_RANK ? AV_RANK[v] : 2; };
+
+  /** Growth per week up to the volume the athlete has already tolerated (back) and beyond it (up), relief week after
+   *  three building weeks, longest run vs the last 30 days, share of the longest run, shortest run in km, and how much of
+   *  a session must remain: below that a session is dropped instead. Practice values, tune here. */
+  const RAMP = { back: 1.25, up: 1.15, relief: 0.75, reliefAfter: 3, session: 1.1, longShare: 0.35, minRun: 8, keep: 0.65 };
+
+  /** Where the athlete starts: mean of the last 4 full weeks, best 4-week mean of the last 26 weeks, runs of the last 30 days. null = no runs known */
+  function trainingBase(activities, today) {
+    const full = weeklySeries(activities, today, 27).slice(0, -1); // without the current, unfinished week
+    const avg4 = full.map((_, i) => i < 3 ? 0 : mean(full.slice(i - 3, i + 1).map(w => w.km)));
+    const provenKm = Math.max(...avg4);
+    if (!(provenKm > 0)) return null;
+    const from = isoDate(addDays(today, -30));
+    const runs = activities.filter(a => a.sport === 'run' && a.date >= from && a.date <= isoDate(today)).map(a => ({ date: a.date, km: a.distance / 1000 }));
+    // after a break of more than 4 weeks: start at half of the old level
+    const weekKm = Math.max(avg4[avg4.length - 1], provenKm / 2);
+    return { weekKm, provenKm, minKm: Math.min(RAMP.minRun, Math.round(weekKm / 2) / 2), runs, // shortest run: 8 km, less for low volumes
+      longestKm: runs.length ? Math.max(...runs.map(r => r.km)) : Math.max(...full.map(w => w.longest)) / 2 };
+  }
+
+  const growKm = (base, c) => c * RAMP.back <= base.provenKm ? c * RAMP.back : Math.max(Math.min(c * RAMP.back, base.provenKm), c * RAMP.up);
+
+  /** Upper limit in km for each of n weeks from the athlete's base; every 4th week is a relief week */
+  function volumeFrame(base, n) {
+    let cap = base.weekKm;
+    return Array.from({ length: n }, (_, i) => {
+      if (i % (RAMP.reliefAfter + 1) === RAMP.reliefAfter) return { km: Math.round(cap * RAMP.relief), relief: true };
+      cap = growKm(base, cap);
+      return { km: Math.round(cap), relief: false };
+    });
+  }
+
+  /** No run under minKm: an easy run or an easy first part gets longer, a bare interval session gets warm-up and cool-down */
+  function fillShort(dsl, minKm, easy, kmOf) {
+    const need = minKm - kmOf(dsl);
+    if (need <= 0.1) return dsl;
+    const segs = splitTop(dsl, ';');
+    if (easy && segs.length === 1) return dsl.replace(/^((?:[A-Za-z]+\s+)?)\S+/, (_, label) => `${label}${minKm}km`);
+    const first = /^((?:WU|RUN)\s+)(\d+(?:\.\d+)?)km(\s+Z[12])$/i.exec(segs[0]);
+    if (first) return [`${first[1]}${Math.ceil((+first[2] + need) * 2) / 2}km${first[3]}`, ...segs.slice(1)].join('; ');
+    const half = Math.max(1, Math.ceil(need) / 2);
+    return `WU ${half}km Z2; ${dsl}; CD ${half}km Z1`;
+  }
+
+  /** At least one rest day per week: a week with 7 sessions loses its shortest easy run (on the day with the least time).
+   *  Its km go into easy runs on days with more time, first the one furthest from hard days, up to 70 % of the longest run.
+   *  Changes the weeks in place, returns the numbers of the changed weeks. */
+  function ensureRestDay(weeks, av, kmOf) {
+    const soft = d => d.type === 'easy' || d.type === 'recovery', km = d => kmOf(d.dsl), changed = [];
+    weeks.forEach(w => {
+      if (w.days.length < 7) return;
+      const drop = w.days.filter(soft).sort((a, b) => avRank(av, a.dow) - avRank(av, b.dow) || km(a) - km(b))[0];
+      if (!drop) return;
+      let left = km(drop);
+      w.days = w.days.filter(d => d !== drop);
+      const cap = 0.7 * Math.max(...w.days.map(km));
+      const hard = weeks.flatMap(x => x.days).filter(d => !soft(d)).map(d => d.date);
+      const gap = d => Math.min(...hard.map(h => Math.abs(daysBetween(h, d.date))));
+      w.days.filter(d => d.type === 'easy' && avRank(av, d.dow) > avRank(av, drop.dow)).sort((a, b) => gap(b) - gap(a) || km(a) - km(b)).forEach(d => {
+        const old = km(d), to = Math.floor(Math.min(cap, old + left) * 2) / 2;
+        if (to < old + 0.5) return;
+        d.dsl = fillShort(d.dsl, to, true, kmOf);
+        left -= km(d) - old;
+        d.notes = `Verlängert: ${round(km(d), 1)} statt ${round(old, 1)} km, dafür ist ${DOW_DE[drop.dow]} frei. ${d.notes || ''}`.trim().slice(0, 300);
+      });
+      changed.push(w.index);
+    });
+    return changed;
   }
 
   /** Values from the watch (Intervals.icu, earlier directly from Garmin) replace the engine's own estimates:
@@ -1191,7 +1214,7 @@
     computeState,
     DAY, DOW_DE, DISTANCES, ZONE_META, PHASE_LABEL, RECOVERY_DAYS,
     clamp, round, mean, sd, isoDate, parseDate, addDays, daysBetween, dowMon, mondayOf,
-    fmtPace, fmtTime, parseTime, paceToSpeed, speedToPace, distLabel, distClass,
+    fmtPace, fmtTime, parseTime, parseRaceTime, paceToSpeed, speedToPace, distLabel, distClass,
     fitCriticalSpeed, vdot, predictRace, lt1Fraction, computeZones, hrZones, estimateLTHR, zoneOfSpeed,
     activityLoad, loadSeries, summaryMetrics, weeklySeries, intensityDistribution,
     detectRaces, analyzeHistory,
@@ -1199,7 +1222,7 @@
     annotatePlan, planDayByDate,
     fitCrc, encodeFitWorkout, encodeZwo, encodeIcs, zip, crc32, exportBundle, safeName,
     parseCSV, importCsv, decodeFitActivity, importGpx, mergeActivities, ACT_FIELDS, packAct, unpackAct, bestEffortsFromActivities, pbCandidates, sportOf,
-    readiness, TEMPLATE_CATALOG, pickTemplate, validateTemplate, checkPrerequisites, templateWeekMap
+    readiness, templateWeekMap, trainingBase, volumeFrame, fillShort, ensureRestDay
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.RunEngine = api;

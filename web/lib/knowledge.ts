@@ -26,6 +26,17 @@ function actLine(a: Activity, zones: any, profile: any, links: Map<string, strin
 }
 const ACT_HEAD = '| Datum | Einheit | Sport | km | Zeit | Pace | Ø HF | Zone (Ø) | Belastung |\n|---|---|---|---|---|---|---|---|---|';
 
+/** Easy sessions: average pace against the prescribed easy zone. Structured sessions can only be judged by their laps. */
+export function paceCheck(dsl: string, run: Activity, zones: any): string {
+  let steps: any[]; try { steps = E.parseWorkout(dsl).flatMap((s: any) => s.kind === 'repeat' ? s.steps : [s]); } catch { return ''; }
+  if (!zones || !(run.distance > 0)) return '';
+  const main = steps.filter(s => !((s.dur.type === 'time' && s.dur.value <= 30) || (s.dur.type === 'distance' && s.dur.value <= 200))); // strides hardly move the average
+  if (!main.length || !main.every(s => s.target?.type === 'zone' && s.target.zone <= 2)) return 'Zieltempo nur über die Runden prüfbar (activity_details)';
+  const fast = E.resolveTarget({ type: 'zone', zone: Math.max(...main.map(s => s.target.zone)) }, zones).fast;
+  const diff = Math.round(fast - run.duration / (run.distance / 1000));
+  return diff > 5 ? `${diff} s/km schneller als locker vorgesehen (nicht schneller als ${E.fmtPace(fast)}/km)` : 'locker genug';
+}
+
 export function rebuildKnowledge() {
   const acts: Activity[] = [];
   loadActivities().forEach(a => acts.push(a));
@@ -44,7 +55,7 @@ export function rebuildKnowledge() {
   // form.md
   let form = '# Leistung\n\nSiehe [[Profil]] · [[Belastung]] · [[Historie]]\n\n';
   // Nutzerprofil: Angaben des Athleten (Einstellungen) + gemessene Werte aus den Aktivitäten
-  const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'], AV: any = { none: 'keine Zeit', little: 'wenig (≤45 min)', much: 'viel' };
+  const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'], AV: any = { none: 'keine Zeit', little: 'wenig (eher kürzere Einheiten)', much: 'viel' };
   const measuredMax = acts.reduce((mx, a) => (a.maxHr || 0) > mx ? (a.maxHr as number) : mx, 0);
   const bmi = profile.heightCm && profile.weightKg ? profile.weightKg / Math.pow(profile.heightCm / 100, 2) : null;
   form += '## Nutzerprofil\n\n'
@@ -100,8 +111,22 @@ export function rebuildKnowledge() {
     const all = plan.weeks.flatMap((w: any) => w.days.map((d: any) => ({ ...d, phase: w.phaseLabel, week: w.index })));
     const next = all.filter((d: any) => d.date >= today && d.date <= E.isoDate(E.addDays(today, 14)));
     pl += '## Nächste 14 Tage\n\n' + (next.length ? next.map((d: any) => `- ${d.date} (${DOW[d.dow]}, Woche ${d.week}, ${d.phase}): **${d.title}** – ${E.describeWorkout(d.dsl, z, plan.rpPace).join('; ')} (≈${d.estKm} km, ${d.estMin} min)`).join('\n') : 'Keine Einheiten.') + '\n\n';
-    const past = all.filter((d: any) => d.date < today && d.date >= E.isoDate(E.addDays(today, -7)));
-    pl += '## Soll/Ist letzte 7 Tage\n\n' + (past.length ? past.map((d: any) => { const done = acts.filter(a => a.date === d.date && a.sport === 'run'); return `- ${d.date}: geplant ${d.title} (≈${d.estKm} km) → ${done.length ? done.map(a => `gelaufen ${f1(a.distance / 1000, 1)} km in ${E.fmtTime(a.duration)}`).join(', ') : 'nicht gelaufen'}`; }).join('\n') : 'Keine geplanten Einheiten.') + '\n';
+    const thisMon = E.isoDate(E.mondayOf(today)), lastMon = E.isoDate(E.addDays(thisMon, -7));
+    pl += '## Soll/Ist Vorwoche und laufende Woche\n\n';
+    for (const mon of [lastMon, thisMon]) {
+      if (mon < plan.weeks[0]?.start) continue;
+      let soll = 0, ist = 0; const rows: string[] = [];
+      for (let i = 0; i < 7; i++) {
+        const date = E.isoDate(E.addDays(mon, i)); if (date > today) break;
+        const d = all.find((x: any) => x.date === date), done = acts.filter(a => a.date === date && a.sport === 'run');
+        done.forEach(a => { ist += a.distance / 1000; });
+        if (d) soll += d.estKm || 0;
+        if (!d && !done.length) continue;
+        const ran = done.map(a => { const c = d ? paceCheck(d.dsl, a, z) : ''; return `gelaufen ${f1(a.distance / 1000, 1)} km in ${E.fmtTime(a.duration)} (${E.fmtPace(a.duration / (a.distance / 1000))}/km${a.hr ? `, HF ${Math.round(a.hr)}` : ''})${c ? ': ' + c : ''}`; }).join(', ');
+        rows.push(`- ${date} (${DOW[i]}): ${d ? `geplant ${d.title} (≈${d.estKm} km, ${d.dsl}) → ${ran || (date === today ? 'heute, noch offen' : 'nicht gelaufen')}` : `ohne Planeinheit ${ran}`}`);
+      }
+      pl += `Woche ab ${mon}${mon === thisMon ? ' (bis heute)' : ''}: geplant ${f1(soll, 1)} km, gelaufen ${f1(ist, 1)} km\n${rows.join('\n') || '- Keine Einheiten.'}\n\n`;
+    }
   }
   // vorlage.md: only the template weeks matching the current plan week and the next two (context budget)
   const vorlage = getDoc('vorlage');

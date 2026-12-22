@@ -93,7 +93,8 @@ export async function retrieve(query: string, mode: 'coach' | 'plan' | 'general'
   const chunks = loadChunks();
   const k = opts.k ?? 6, budget = opts.budget ?? 14000;
   const pinnedKeys = PINNED[mode] || PINNED.coach;
-  const isPinned = (c: Chunk) => pinnedKeys.some(p => { const [f, h] = p.split(' › '); return c.file === f && c.heading.split(' › ')[1]?.startsWith(h); });
+  const lastReview = mode === 'coach' ? chunks.map(c => c.file).filter(f => f.startsWith('Rückblicke/')).sort().pop() : undefined; // its focus points for this week
+  const isPinned = (c: Chunk) => c.file === lastReview || pinnedKeys.some(p => { const [f, h] = p.split(' › '); return c.file === f && c.heading.split(' › ')[1]?.startsWith(h); });
   const pinned = chunks.filter(isPinned);
   const rest = chunks.filter(c => !isPinned(c) && c.file !== 'Vorlage.md');
   let q = tokenize(query);

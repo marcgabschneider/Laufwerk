@@ -44,7 +44,7 @@ a{color:var(--s1)}
 
 /* shell */
 .top{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--ground);border-bottom:1px solid var(--line)}
-.top-in{max-width:1120px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:16px}
+.top-in{padding:10px 20px;display:flex;align-items:center;gap:16px}
 .brand{display:flex;align-items:baseline;gap:10px}
 .brand b{font-family:var(--display);font-weight:700;font-size:1.6rem;letter-spacing:.01em}
 .brand .lane{display:inline-block;width:22px;height:14px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--accent) 0 5px,transparent 5px 8px)}
@@ -54,7 +54,9 @@ a{color:var(--s1)}
 .tab[aria-selected="true"]{background:var(--ink);color:var(--ground)}
 .tab:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .sync{font-size:.78rem;color:var(--muted);white-space:nowrap}
-main{max-width:1120px;margin:0 auto;padding-inline:16px;padding-block:18px 110px}
+.shell{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,26vw,480px)}
+main{min-width:0;padding:18px 20px 40px}
+main p{max-width:100ch}
 .view{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
 .view>*,.grid>*,.stack>*{min-width:0}
 
@@ -62,6 +64,7 @@ main{max-width:1120px;margin:0 auto;padding-inline:16px;padding-block:18px 110px
   .tabs{position:fixed;left:0;right:0;bottom:0;margin:0;justify-content:space-around;background:var(--surface);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));z-index:30}
   .tab{flex:1;padding:10px 4px;font-size:.98rem}
   .brand small{display:none}
+  .top-in{padding-inline:16px}
 }
 
 /* surfaces */
@@ -89,7 +92,7 @@ a.btn.dark{color:var(--ground)}
 .btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
 .btn[disabled]{opacity:.5;cursor:not-allowed}
 label.f{display:grid;gap:4px;font-size:.85rem;color:var(--ink-2);font-weight:500}
-input[type=text],input[type=number],input[type=date],input[type=time],select,textarea{background:var(--surface-2);border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px;min-height:38px;width:100%;color:var(--ink)}
+input[type=text],input[type=password],input[type=number],input[type=date],input[type=time],select,textarea{background:var(--surface-2);border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px;min-height:38px;width:100%;color:var(--ink)}
 textarea{min-height:70px;resize:vertical}
 .fgrid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr))}
 .seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:8px;overflow:hidden;flex-wrap:wrap}
@@ -117,7 +120,7 @@ textarea{min-height:70px;resize:vertical}
 
 /* today */
 .today{display:grid;gap:14px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
-@media (max-width:860px){.today{grid-template-columns:1fr}}
+@media (max-width:860px),(min-width:1100px) and (max-width:1300px){.today{grid-template-columns:1fr}}
 .wk-hero{background:var(--ink);color:var(--ground);border-radius:var(--r);padding:18px;display:grid;gap:12px;position:relative;overflow:hidden}
 .wk-hero .eyebrow{color:color-mix(in srgb,var(--ground) 65%,transparent)}
 .wk-hero h2{font-size:2rem}
@@ -174,6 +177,8 @@ tr:last-child td{border-bottom:0}
 .day .tt{font-weight:600;line-height:1.25;min-width:0;overflow-wrap:anywhere}
 .day .km{font-family:var(--mono);font-size:.78rem;color:var(--ink-2)}
 .day.rest{cursor:default}
+.drop-on{outline:2px dashed var(--accent);outline-offset:-3px;background:var(--accent-soft)}
+@media (max-width:760px){.drag-hint{display:none}}
 .day.today-d .dn{color:var(--accent)}
 .day .bar{height:4px;border-radius:2px}
 .t-quality .bar{background:var(--z4)} .t-long .bar{background:var(--z2)} .t-easy .bar{background:var(--z1)} .t-recovery .bar{background:var(--good)} .t-race .bar{background:var(--accent)}
@@ -237,17 +242,32 @@ button.ev.done{cursor:pointer}
 button.ev.done:hover{filter:brightness(.96)}
 
 /* coach */
-.chat{display:grid;grid-template-rows:auto 1fr auto;gap:12px;min-height:60vh}
-.msgs{display:grid;gap:10px;align-content:start}
-.chat-bar{margin-top:8px;flex-wrap:wrap}.chat-bar select{flex:1 1 240px;min-width:0;width:auto}
+/* right column, always visible: --top = height of the header (set in app.js) */
+.coach{position:sticky;top:calc(var(--top,60px) + env(safe-area-inset-top,0px));height:calc(100dvh - var(--top,60px) - env(safe-area-inset-top,0px));align-self:start;display:flex;flex-direction:column;min-width:0;background:var(--ground);border-left:1px solid var(--line)}
+.coach-h{padding:12px 16px;border-bottom:1px solid var(--line)}
+.coach .btn{min-height:36px;padding:6px 10px;font-size:.85rem}
+.msgs{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 16px;display:grid;gap:10px;align-content:start}
+.chat-bar{flex-wrap:wrap}.chat-bar select{flex:1 1 150px;min-width:0;width:auto}
+.coach-x,.coach-fab{display:none}
+@media (max-width:1099px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  main{padding-bottom:120px}
+  .coach{display:none;position:fixed;right:0;bottom:0;height:auto;align-self:stretch;width:min(480px,100%);z-index:25;box-shadow:-10px 0 30px rgb(0 0 0/.15)}
+  .coach.open{display:flex}
+  .coach-x{display:inline-flex}
+  .coach-fab{display:inline-flex;position:fixed;right:16px;bottom:16px;z-index:24;box-shadow:0 4px 14px rgb(0 0 0/.25)}
+}
+@media (max-width:760px){
+  .coach{bottom:calc(56px + env(safe-area-inset-bottom,0px))}
+  .coach-fab{bottom:calc(72px + env(safe-area-inset-bottom,0px))}
+}
 .msg{max-width:88%;padding:10px 13px;border-radius:12px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
 .msg.user{justify-self:end;background:var(--ink);color:var(--ground);border-bottom-right-radius:4px}
 .msg.ai{justify-self:start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:4px}
 .msg.sys{justify-self:center;font-size:.8rem;color:var(--muted);background:transparent;padding:2px}
 .msg ul{margin:.3em 0;padding-left:1.2em}
 .msg p+p{margin-top:.5em}
-.composer{display:flex;gap:8px;align-items:flex-end;position:sticky;bottom:70px;background:var(--ground);padding-block:8px}
-@media (min-width:761px){.composer{bottom:0}}
+.composer{display:flex;gap:8px;align-items:flex-end;padding:10px 16px;border-top:1px solid var(--line)}
 .composer textarea{min-height:44px;max-height:160px}
 .sliders{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
 .slider{display:grid;gap:4px;font-size:.85rem}
@@ -276,19 +296,19 @@ details summary{cursor:pointer;font-weight:600}
       <button class="tab" role="tab" data-tab="heute" aria-selected="true">Übersicht</button>
       <button class="tab" role="tab" data-tab="kalender" aria-selected="false">Kalender</button>
       <button class="tab" role="tab" data-tab="plan" aria-selected="false">Plan</button>
-      <button class="tab" role="tab" data-tab="coach" aria-selected="false">Coach</button>
       <button class="tab" role="tab" data-tab="daten" aria-selected="false">Einstellungen</button>
     </nav>
     <div class="gm-btns" id="gm-btns" hidden>
       <button class="btn small" data-act="gm-sync" title="Neue Aktivitäten von Intervals.icu laden und geplante Einheiten der nächsten 14 Tage als Workouts senden"><span aria-hidden="true">⇅</span> Synchronisieren</button>
     </div>
-    <div class="gm-btns" id="logout-btns" hidden>
-      <button class="btn small" data-act="logout">Abmelden</button>
-    </div>
     <span class="sync" id="sync" hidden>lokal</span>
   </div>
 </header>
-<main id="main"></main>
+<div class="shell">
+  <main id="main"></main>
+  <aside class="coach" id="coach" aria-label="Coach"></aside>
+</div>
+<button class="btn primary coach-fab" id="coach-fab" data-act="coach-open" aria-controls="coach" aria-expanded="false">Coach</button>
 <div id="overlay"></div>
 <div class="toast" id="toast" hidden></div>
 

@@ -78,7 +78,7 @@ Historie.md                  erzeugt: Umfang je Monat und Jahr, Verlauf CTL und 
 
 - **Schreiben:** Es werden nur geänderte Notizen geschrieben, und zwar atomar (temporäre Datei, dann umbenennen). Notizen, die im Dokument fehlen, werden gelöscht, etwa Wochen eines verworfenen Plans.
 - **Lesen:** Ein Lese-Cache im Speicher hält je Datei Änderungszeit und gelesenen Inhalt. Bei tausenden Aktivitäten kostet ein Aufruf so nur `stat`-Aufrufe.
-- **Ungültiges Frontmatter:** Die Notiz wird übersprungen und in einer Fehlerliste gemeldet, die `/api/me` ausgibt. Beim Schreiben bleibt sie unberührt.
+- **Ungültiges Frontmatter:** Die Notiz wird übersprungen und im Server-Log gemeldet. Beim Schreiben bleibt sie unberührt.
 - **Aktivitäts-Notizen** bekommen als Schlüssel die Garmin-ID oder Startzeit, damit Umbenennen in Obsidian sie nicht doppelt.
 
 ### 5. YAML-Abhängigkeit
@@ -111,9 +111,9 @@ Neue Abhängigkeit `yaml` (eemeli/yaml) zum Lesen und Schreiben des Frontmatters
 - **`rag.ts`:** Liest alle Notizen des Vaults außer `.laufwerk/` und `Coach/`. Die eigenen Gespräche sollen den Kontext nicht aufblähen.
 - **Feste Abschnitte:** Die angehefteten Abschnitte zeigen auf die neuen Notiznamen: `Leistung.md`, `Belastung.md`, der neueste Check-in, `Plan.md` und `Vorlage.md`.
 
-### 9. ZIP-Export
+### 9. Kein ZIP-Export
 
-`GET /api/vault.zip` packt alle Dateien des Vaults außer `.laufwerk/` mit dem vorhandenen `E.zip`.
+Der Vault ist nur für den Betreiber sichtbar. Der frühere Export `GET /api/vault.zip` und `/api/knowledge` sind entfernt.
 
 ## Risks / Trade-offs
 

@@ -38,7 +38,7 @@ function report(file: string, msg: string | null) {
   const uid = currentUser();
   if (!errors.has(uid)) errors.set(uid, new Map());
   const rel = path.relative(vaultPath(), file);
-  if (msg) errors.get(uid)!.set(rel, msg); else errors.get(uid)!.delete(rel);
+  if (msg) { errors.get(uid)!.set(rel, msg); console.error(`[laufwerk] Notiz übersprungen (${uid}/${rel}): ${msg}`); } else errors.get(uid)!.delete(rel);
 }
 /** Notes of the current user with invalid frontmatter: [{ file, error }] */
 export const vaultErrors = () => [...(errors.get(currentUser()) || new Map())].map(([file, error]) => ({ file, error }));
@@ -113,7 +113,7 @@ const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const P = {
   profil: () => vaultPath('Profil.md'), leistung: () => vaultPath('Leistung.md'), vorlage: () => vaultPath('Vorlage.md'),
   plan: () => vaultPath('Plan.md'), planDir: () => vaultPath('Plan'), checkins: () => vaultPath('Check-ins'),
-  coach: () => vaultPath('Coach'), training: (y?: string) => y ? vaultPath('Training', y) : vaultPath('Training')
+  coach: () => vaultPath('Coach'), reviews: () => vaultPath('Rückblicke'), training: (y?: string) => y ? vaultPath('Training', y) : vaultPath('Training')
 };
 const weekFile = (w: any) => path.join(P.planDir(), `W${String(w.index).padStart(2, '0')} ${w.start}.md`);
 export const actKey = (a: any) => a.start || `${a.date}|${a.sport}|${Math.round(a.distance || 0)}`;
@@ -255,6 +255,13 @@ export function setVaultDoc(name: string, doc: any) {
     }
     case 'acts-index': return;
   }
+  const rv = /^rueckblick-(.+)$/.exec(name); // written by the coach, one note per training week
+  if (rv) {
+    const von = E.isoDate(E.mondayOf(rv[1])), wk = isoWeek(von);
+    const text = String(doc.text || '').replace(/^#+\s*/gm, '').slice(0, 4000).trim(); // no headings: stays one section
+    if (text) writeNote(path.join(P.reviews(), `Rückblick ${wk}.md`), { woche: wk, von, datum: doc.datum }, `# Wochenrückblick ${wk}\n\nTrainingswoche [[${wk}]]\n\n${text}\n`);
+    return;
+  }
   const m = /^acts-(\d{4})$/.exec(name);
   if (m) {
     const existing = new Map(readActivities(m[1]).map(x => [actKey(x.a), x.file]));
@@ -277,6 +284,7 @@ export function deleteVaultDoc(name: string) {
   else if (name === 'garmin') removeNote(P.leistung());
   else if (name === 'checkins') listNotes(P.checkins()).forEach(removeNote);
   else if (name === 'chat') listNotes(P.coach()).forEach(removeNote);
+  else if (name === 'rueckblicke') listNotes(P.reviews()).forEach(removeNote);
   else { const m = /^acts-(\d{4})$/.exec(name); if (m) listNotes(P.training(m[1])).forEach(removeNote); }
 }
 

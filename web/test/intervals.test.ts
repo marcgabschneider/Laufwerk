@@ -139,3 +139,13 @@ test('calendar for the coach: Laufwerk entries marked, delete by id, input check
     assert.equal(I.intervalsLocalStatus().uploaded, 0, 'send state reset so the next send recreates Laufwerk days');
   });
 });
+
+test('resting HR: lowest plausible daily value of 30 days, implausible values and setting ignored', async () => {
+  const today = E.isoDate(new Date()), d = (n: number) => E.isoDate(E.addDays(today, -n));
+  handler = c => /\/wellness\?/.test(c.url)
+    ? { json: [{ id: d(40), restingHR: 41 }, { id: d(10), restingHR: 55 }, { id: d(5), restingHR: 20 }, { id: today, restingHR: 144 }] }
+    : { json: { ...athlete, icu_resting_hr: 144 } };
+  assert.equal((await I.fetchMetrics({ athleteId: '0', key: KEY_A })).restHr, 55);
+  handler = c => /\/wellness\?/.test(c.url) ? { json: [{ id: today, restingHR: 144 }] } : { json: { ...athlete, icu_resting_hr: 144 } };
+  assert.equal((await I.fetchMetrics({ athleteId: '0', key: KEY_A })).restHr, undefined, 'nothing plausible: no value, the profile decides');
+});

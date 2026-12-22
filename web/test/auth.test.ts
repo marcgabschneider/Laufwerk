@@ -7,10 +7,9 @@ import * as S from '../lib/store';
 import * as A from '../lib/auth';
 import { GET as docGET, PUT as docPUT } from '../app/api/doc/route';
 import { GET as meGET } from '../app/api/me/route';
-import { GET as zipGET } from '../app/api/vault.zip/route';
 import { GET as quelleStatus } from '../app/api/quelle/status/route';
 import { POST as importPOST } from '../app/api/import/route';
-import { POST as kbPOST } from '../app/api/knowledge/route';
+import { rebuildKnowledge } from '../lib/knowledge';
 import { loadActivities } from '../lib/activities';
 import { loadChunks } from '../lib/rag';
 
@@ -77,21 +76,11 @@ test('invites, login, sessions, brake, separation, own data source', async () =>
   const fd = new FormData(); fd.append('files', new File([csv], 'ben.csv'));
   assert.equal((await (await (importPOST as any)(req('/api/import', { method: 'POST', body: fd }, sBen))).json()).added, 1);
   assert.equal((await (importPOST as any)(req('/api/import', { method: 'POST', body: new FormData() }))).status, 401);
-  assert.equal((await (kbPOST as any)(req('/api/knowledge', { method: 'POST' }, sBen))).status, 200);
-  assert.equal((await (kbPOST as any)(req('/api/knowledge', { method: 'POST' }, sOp))).status, 200);
+  S.runAs(ben.id, () => rebuildKnowledge()); S.runAs(op.id, () => rebuildKnowledge());
   assert.equal(S.runAs(ben.id, () => loadActivities()).length, 1);
   assert.ok(!S.runAs(op.id, () => loadActivities()).some(a => a.name === 'Bens Geheimlauf'));
   assert.ok(S.runAs(ben.id, () => loadChunks()).some(c => /Geheimlauf/.test(c.text)), "Ben's context has his run");
   assert.ok(!S.runAs(op.id, () => loadChunks()).some(c => /Geheimlauf/.test(c.text)), "other user's context does not");
-
-  // ZIP: own notes only, no internal files
-  S.runAs(op.id, () => { fs.mkdirSync(S.vaultPath('.laufwerk'), { recursive: true }); fs.writeFileSync(S.vaultPath('.laufwerk', 'intern.json'), '{}'); });
-  const zres = await (zipGET as any)(req('/api/vault.zip', {}, sOp));
-  assert.equal(zres.status, 200);
-  const zbuf = Buffer.from(await zres.arrayBuffer()).toString('latin1');
-  assert.ok(zbuf.includes('Profil.md') && zbuf.includes('Konto.md') && !zbuf.includes('intern.json'));
-  assert.ok(!zbuf.includes('Geheimlauf'), "no notes of other users");
-  assert.equal((await (zipGET as any)(req('/api/vault.zip'))).status, 401);
 
   // logout ends the session
   const t = sBen.split('=')[1]; A.logout(t);

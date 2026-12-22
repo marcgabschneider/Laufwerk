@@ -24,7 +24,7 @@ Next.js-Server (web/)
    ├── lib/store.ts        Nutzerkontext und Pfade; lib/vault.ts: Notizen im Vault
    ├── lib/knowledge.ts    erzeugt die berechneten Notizen (Belastung, Historie, Wochen, Wettkämpfe)
    ├── lib/rag.ts          wählt passende Abschnitte (BM25, optional Embeddings)
-   ├── lib/llm.ts          KI-Anbindung: claude-cli | anthropic | openai-kompatibel
+   ├── lib/llm.ts          KI-Anbindung: claude-cli | codex-cli | anthropic | openai-kompatibel
    ├── lib/intervals.ts    Intervals.icu-API: Verbinden, Aktivitäten, Details, Leistungswerte, Workouts
    └── engine (runengine.js)  Berechnungen, Workout-Notation, FIT-Export
                 │
@@ -49,25 +49,27 @@ Reihenfolge einhalten; nach jedem Schritt das Ergebnis prüfen.
    - Einstellungen → ganz unten „Developer Settings“ → API-Schlüssel erzeugen. **Den Schlüssel trägt der Nutzer selbst in Laufwerk ein; nie im Chat danach fragen.**
 4. **KI wählen:**
    - Claude-Abo: Claude Code installieren (`curl -fsSL https://claude.ai/install.sh | bash`), einmal `claude` starten und anmelden. Prüfen: `claude auth status` → `"loggedIn": true`.
+   - ChatGPT-Abo: Codex installieren (`curl -fsSL https://chatgpt.com/codex/install.sh | sh`), dann `codex login`. Prüfen: `codex login status`.
    - API-Schlüssel (Anthropic/OpenAI) oder lokales Modell: wird von `start.sh` abgefragt. Schlüssel gibt der Nutzer selbst im Terminal ein.
 5. **Starten:** `./start.sh` im Repo-Ordner. Erster Lauf: KI-Auswahl → `web/.env.local`, `npm install`, `npm run build`, Server startet, Browser öffnet sich.
-6. **In der App:** registrieren → API-Schlüssel eintragen und „Verbinden“ → Einstellungen → Nutzerprofil ausfüllen → Plan erstellen → „Synchronisieren“.
+6. **In der App:** registrieren → API-Schlüssel eintragen und „Verbinden“ → Fragen zum Nutzerprofil beantworten (später unter Einstellungen) → Plan erstellen → „Synchronisieren“.
 
 ## 4. Konfiguration (`web/.env.local`)
 
 | Variable | Werte / Bedeutung |
 |---|---|
-| `LLM_API_STYLE` | `claude-cli` – Claude Code CLI (`claude -p`), nutzt das Abo, kein Schlüssel; `anthropic` – Claude Messages API; `openai` – OpenAI Chat Completions und kompatible Endpunkte (Ollama, LM Studio, OpenRouter) |
-| `LLM_MODEL` | bei `claude-cli`: `sonnet`, `opus`, `haiku`; sonst die Modell-ID des Anbieters |
+| `LLM_API_STYLE` | `claude-cli` – Claude Code CLI (`claude -p`), nutzt das Abo, kein Schlüssel; `codex-cli` – Codex CLI (`codex exec`) mit dem ChatGPT-Abo, Befehle, Dateizugriff und Unteragenten abgeschaltet; `anthropic` – Claude Messages API; `openai` – OpenAI Chat Completions und kompatible Endpunkte (Ollama, LM Studio, OpenRouter) |
+| `LLM_MODEL` | bei `claude-cli`: `sonnet`, `opus`, `haiku`; bei `codex-cli` leer = Empfehlung von Codex; sonst die Modell-ID des Anbieters |
 | `LLM_BASE_URL` | z. B. `https://api.openai.com/v1`, `http://localhost:11434/v1` |
-| `LLM_API_KEY` | API-Schlüssel (nicht bei `claude-cli` und lokalen Modellen) |
+| `LLM_API_KEY` | API-Schlüssel (nicht bei `claude-cli`, `codex-cli` und lokalen Modellen) |
 | `CLAUDE_BIN` | Pfad zur Claude-CLI, Standard `~/.local/bin/claude` |
+| `CODEX_BIN` | Pfad zur Codex-CLI, Standard: `codex` aus dem PATH |
 | `EMBEDDING_*` | optional, Vektorsuche für die Wissensbasis |
 | `LAUFWERK_UPLOAD_DAYS` | Tage ab heute, die als Workouts gesendet werden (Standard 14) |
 | `LAUFWERK_DATA_DIR` | Datenordner, Standard `web/data` |
 | `LAUFWERK_PORT` | (Umgebungsvariable für `start.sh`) Port, Standard 3000 |
 
-Websuche beim Plan erstellen: Findet der Planer keinen Plan im eingebauten Katalog (laufszene.de, 10 km, Halbmarathon, Marathon), sucht die KI selbst im Web. Das geht mit `claude-cli`, `anthropic` (Websuche und Web-Fetch müssen in der Anthropic Console für die Organisation erlaubt sein), OpenAI (`https://api.openai.com/v1`) und Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`, gleicher Schlüssel). Lokale Modelle und andere Endpunkte haben keine Websuche; dann entsteht der Plan frei.
+Pläne entstehen ohne Internetsuche aus dem eingebauten Trainingswissen (`web/prompts/trainingsplanung.md` und `distanzen.md`) und deinen Daten. Websuche nutzt nur der Coach im Chat. Das geht mit `claude-cli`, `codex-cli`, `anthropic` (Websuche und Web-Fetch müssen in der Anthropic Console für die Organisation erlaubt sein), OpenAI (`https://api.openai.com/v1`) und Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`, gleicher Schlüssel; dort kann der Coach den Plan noch nicht selbst ändern). Lokale Modelle und andere Endpunkte haben keine Websuche; der Coach antwortet dann ohne.
 
 Nach Änderungen an `.env.local` den Server neu starten.
 
@@ -94,7 +96,7 @@ Diese Daten sind persönlich und gehören nicht ins Git (`.gitignore`).
 - **Aktivitätsdetails:** `GET /api/quelle/aktivitaet?start=<ISO>` → Aktivität über die Startzeit suchen, dann Zusammenfassung, Intervalle, km-Splits (Bewegungszeit) und Zeitreihen aus `/activity/{id}` und `/activity/{id}/streams`.
 - **KI-Coach:** Bei bestehender Verbindung bekommt der Coach die Werkzeuge `intervals_calendar`, `intervals_delete` (über `GET/DELETE /api/quelle/kalender`), `intervals_send_plan` und `activity_details`. Löschen nur auf Wunsch des Nutzers; danach sendet das nächste Senden die Laufwerk-Tage neu.
 - **Plan erstellen:** Die Oberfläche baut einen Prompt aus Ziel, Zielzeit oder Modus, Lauftagen, Zeitfenstern, Wünschen, Profil, Leistungswerten, 16 Wochen Umfang und den Aktivitäten der letzten 28 Tage und ruft `POST /api/ai` (mode `plan`, JSON) auf. Die KI entscheidet Phasen, Umfang und Einheiten selbst. Geprüft wird nur die Workout-Notation; ungültige Einheiten werden verworfen.
-- **Coach:** `POST /api/ai` (mode `coach`) mit System-Prompt `web/prompts/coach.md` plus Wissensbasis-Kontext. Tools im Browser: `get_workouts`, `set_workout`, `remove_workout`, `move_workout`. Bei `claude-cli` werden Tool-Aufrufe über ein JSON-Schema (`--json-schema`) abgebildet.
+- **Coach:** `POST /api/ai` (mode `coach`) mit System-Prompt `web/prompts/coach.md` plus Wissensbasis-Kontext. Tools im Browser: `get_workouts`, `set_workout`, `remove_workout`, `move_workout`. `save_week_review` legt den Wochenrückblick ab (Dokument `rueckblick-<Montag>` → `Rückblicke/Rückblick <Jahr>-W<nn>.md`); der jüngste ist immer im Kontext. Soll/Ist mit Tempoprüfung für Vorwoche und laufende Woche steht in `Plan.md` (`knowledge.ts`). Bei `claude-cli` werden Tool-Aufrufe über ein JSON-Schema (`--json-schema`) abgebildet.
 - **Workout-Notation (DSL):** `WU 15min Z2; 4x(8min Z4, 2min Z1); CD 10min Z1`, Ziele `Z1–Z6`, `RP` (Renntempo) oder `4:30-4:40`. Vollständig in `web/prompts/workout-notation.md`.
 
 ## 7. Server-Routen
@@ -106,8 +108,6 @@ Diese Daten sind persönlich und gehören nicht ins Git (`.gitignore`).
 | `GET/PUT/PATCH/DELETE /api/doc?path=data/users/<uid>/<name>` (nur die eigene `uid`, siehe `/api/me`) | Profil, Plan, Check-ins, Chat, Aktivitäten lesen/schreiben |
 | `POST /api/ai` | KI-Aufruf (`mode`: `coach`, `plan`, `general`) |
 | `POST /api/import` | CSV/FIT/GPX-Dateien importieren |
-| `POST /api/knowledge` | erzeugte Notizen neu schreiben |
-| `GET /api/vault.zip` | eigener Vault als ZIP |
 | `POST /api/auth/login`, `/logout`, `/einladung` | Anmeldung (nur mit Konten, sonst lokal ohne Login) |
 | `POST/DELETE /api/quelle/verbinden` | Intervals.icu verbinden / trennen |
 | `GET /api/quelle/status` | Verbindungsstatus (ohne Schlüssel) |
@@ -124,7 +124,7 @@ Diese Daten sind persönlich und gehören nicht ins Git (`.gitignore`).
 | „begrenzt gerade die Anfragen“ (429) | Ratenlimit von Intervals.icu (5000/Tag, 2500/15 min). Wartezeit abwarten, dann erneut |
 | Keine oder wenige Aktivitäten | Bei Intervals.icu prüfen, ob die Quelle verbunden ist; „Alte Daten herunterladen“ (Garmin liefert Historie zögerlich). Strava-Aktivitäten gibt die API von Intervals.icu nicht heraus |
 | Workouts kommen nicht auf die Uhr | Bei Intervals.icu „Geplante Trainingseinheiten hochladen“ aktivieren; ggf. die Verbindung trennen und neu verbinden |
-| Coach/Plan-Button deaktiviert, „Keine KI verbunden“ | `web/.env.local` prüfen; bei `claude-cli`: `claude auth status`, Pfad `CLAUDE_BIN` |
+| Coach/Plan-Button deaktiviert, „Keine KI verbunden“ | `web/.env.local` prüfen; bei `claude-cli`: `claude auth status`, Pfad `CLAUDE_BIN`; bei `codex-cli`: `codex login status`, Pfad `CODEX_BIN` |
 | KI-Antwort „Limit erreicht“ | Nutzungslimit des Abos bzw. API-Kontingent |
 | Plan enthält weniger Einheiten als erwartet | Einheiten mit ungültiger Workout-Notation wurden verworfen (Hinweis erscheint); Plan neu erstellen |
 | Port 3000 belegt | `LAUFWERK_PORT=3001 ./start.sh` |
@@ -135,6 +135,7 @@ Diese Daten sind persönlich und gehören nicht ins Git (`.gitignore`).
 
 - **Coach-Verhalten:** `web/prompts/coach.md`. Eine eigene Version unter `web/data/shared/prompts/coach.md` hat Vorrang und bleibt bei Updates erhalten.
 - **Planer:** Der Prompt steht in `frontend/app.js` (`makePlanAI`), der System-Prompt in `web/prompts/planner.md`.
+- **Trainingswissen:** `web/prompts/trainingsplanung.md` (Prinzipien, für Planer und Coach, `{{TRAININGSPLANUNG}}`) und `web/prompts/distanzen.md` (Umfang, Phasen, Schlüsseleinheiten je Distanz, nur Planer, `{{DISTANZEN}}`). Ändert sich das Formular „Ziel festlegen“ (`wizardHtml`), die Feldtabelle in `planner.md` anpassen.
 - **Neuer KI-Anbieter:** `web/lib/llm.ts` – `chat()` muss das Anthropic-Blockformat (`text`, `tool_use`) zurückgeben.
 - **Berechnungen:** `engine/runengine.js`; Tests unter `engine/test/`.
 - Nach Code-Änderungen: `cd web && npm test && npm run build`.

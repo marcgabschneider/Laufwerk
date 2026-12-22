@@ -44,22 +44,26 @@ if [ ! -f .env.local ]; then
   cp .env.example .env.local
   say "KI für Coach und Planer wählen"
   echo "  1) Claude-Abo über Claude Code (kein API-Schlüssel; Claude Code muss installiert und angemeldet sein)"
-  echo "  2) Claude API (Anthropic-API-Schlüssel)"
-  echo "  3) ChatGPT / OpenAI API (API-Schlüssel)"
-  echo "  4) Lokales Modell (Ollama, LM Studio)"
-  echo "  5) Später (Einstellungen in web/.env.local)"
-  read -r -p "Auswahl [1-5]: " CHOICE
+  echo "  2) ChatGPT-Abo über Codex (kein API-Schlüssel; Codex muss installiert und angemeldet sein)"
+  echo "  3) Claude API (Anthropic-API-Schlüssel)"
+  echo "  4) OpenAI API (API-Schlüssel, unabhängig vom ChatGPT-Abo)"
+  echo "  5) Lokales Modell (Ollama, LM Studio)"
+  echo "  6) Später (Einstellungen in web/.env.local)"
+  read -r -p "Auswahl [1-6]: " CHOICE
   STYLE=""; BASE=""; KEY=""; MODEL=""
   case "$CHOICE" in
     1) STYLE=claude-cli; MODEL=sonnet
        command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ] || echo "Hinweis: 'claude' nicht gefunden. Installation: https://docs.claude.com/claude-code" ;;
-    2) STYLE=anthropic; BASE=https://api.anthropic.com/v1
+    2) STYLE=codex-cli
+       if ! command -v codex >/dev/null 2>&1; then echo "Hinweis: 'codex' nicht gefunden. Installation: curl -fsSL https://chatgpt.com/codex/install.sh | sh  danach: codex login"
+       elif ! codex login status >/dev/null 2>&1; then echo "Hinweis: Codex ist nicht angemeldet. Bitte einmal ausführen: codex login"; fi ;;
+    3) STYLE=anthropic; BASE=https://api.anthropic.com/v1
        read -r -s -p "Anthropic-API-Schlüssel (unsichtbar): " KEY; echo
        read -r -p "Modell-ID (siehe docs.claude.com → Models): " MODEL ;;
-    3) STYLE=openai; BASE=https://api.openai.com/v1
+    4) STYLE=openai; BASE=https://api.openai.com/v1
        read -r -s -p "OpenAI-API-Schlüssel (unsichtbar): " KEY; echo
        read -r -p "Modell-ID (siehe platform.openai.com/docs/models): " MODEL ;;
-    4) STYLE=openai
+    5) STYLE=openai
        read -r -p "Adresse [http://localhost:11434/v1]: " BASE; BASE="${BASE:-http://localhost:11434/v1}"
        read -r -p "Modellname (z. B. aus 'ollama list'): " MODEL ;;
     *) ;;

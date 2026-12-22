@@ -131,9 +131,13 @@ Beim ersten Start mit dieser Version MUST das System vorhandene Daten aus dem bi
 - **WHEN** Laufwerk in dieser Version startet
 - **THEN** enthält der Vault 120 Aktivitäts-Notizen, den Plan mit allen Wochen und 30 Check-in-Notizen, und die App zeigt dieselben Werte wie vorher
 
-### Requirement: Vault herunterladen
-Ein angemeldeter Nutzer MUST seinen kompletten Vault als ZIP-Datei herunterladen können, ohne die internen Dateien der App.
+### Requirement: Vault nur im Hintergrund
+Oberfläche und Coach MUST den Vault, seine Dateien und seinen Speicherort nicht von sich aus erwähnen. Es MUST NOT einen Download des Vaults geben. Fehlerhafte Notizen MUST im Server-Log stehen.
 
-#### Scenario: ZIP-Export
-- **WHEN** der Nutzer in den Einstellungen „Vault herunterladen“ wählt
-- **THEN** erhält er eine ZIP-Datei mit allen seinen Notizen, die sich entpackt in Obsidian öffnen lässt
+#### Scenario: Einstellungen
+- **WHEN** ein Nutzer die Einstellungen öffnet
+- **THEN** sieht er weder Speicherort noch Download noch Dateinamen
+
+#### Scenario: Wochenrückblick
+- **WHEN** der Coach ein Fazit gespeichert hat
+- **THEN** nennt er Urteil und Schwerpunkte, aber keinen Ablageort

@@ -27,6 +27,34 @@ test('claude-cli: web tools only when asked', async () => {
   assert.equal(on[on.indexOf('--tools') + 1], 'WebSearch,WebFetch');
 });
 
+test('codex-cli: no commands or files, functions through the answer, readable errors', async () => {
+  const { chat } = await import('../lib/llm');
+  env({ LLM_API_STYLE: 'codex-cli' });
+  // fake `codex`: stores what it got and answers with the events in FAKE_CODEX
+  process.env.CODEX_BIN = path.join(dir, 'codex.js'); const seen = path.join(dir, 'codex.json');
+  fs.writeFileSync(process.env.CODEX_BIN, `const fs=require('fs');let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>{fs.writeFileSync(${JSON.stringify(seen)},JSON.stringify({args:process.argv.slice(2),stdin:s,system:fs.readFileSync('system.md','utf8'),schema:JSON.parse(fs.readFileSync('schema.json'))}));const f=JSON.parse(process.env.FAKE_CODEX);if(f.err)console.error(f.err);(f.out||[]).forEach(e=>console.log(JSON.stringify(e)))});`);
+  const fake = (f: any) => { process.env.FAKE_CODEX = JSON.stringify(f); };
+  const say = (text: string) => ({ out: [{ type: 'turn.started' }, { type: 'item.completed', item: { type: 'agent_message', text } }, { type: 'turn.completed' }] });
+  const tools = [{ name: 'move_workout', description: 'verschiebt', input_schema: { type: 'object' } }];
+
+  fake(say('{"text":"","tool_calls":[{"name":"move_workout","input":"{\\"from\\":\\"2026-12-22\\"}"}]}'));
+  const res: any = await chat({ ...req(true), system: 'Grüße ' + 'x'.repeat(40_000), json: false, tools }); // longer than a Windows command line
+  assert.equal(res.stop_reason, 'tool_use'); assert.deepEqual(res.content[0].input, { from: '2026-12-22' });
+  let got = JSON.parse(fs.readFileSync(seen, 'utf8')); const a: string[] = got.args;
+  for (const f of ['shell_tool', 'view_image', 'apps', 'plugins']) assert.equal(a[a.indexOf(f) - 1], '--disable', f);
+  assert.equal(a[a.indexOf('--sandbox') + 1], 'read-only'); assert.ok(a.includes('--ignore-user-config') && a.includes('web_search="live"') && a.includes('--output-schema') && !a.includes('--model'));
+  assert.match(got.system, /^Grüße x+[^]*APP-FUNKTIONEN[^]*move_workout/); assert.match(got.stdin, /Plan suchen/);
+  assert.equal(got.schema.properties.tool_calls.items.additionalProperties, false);
+
+  env({ LLM_API_STYLE: 'codex-cli', LLM_MODEL: 'gpt-x' }); fake(say('{"weeks":[]}'));
+  assert.equal((await chat(req(false)) as any).content[0].text, '{"weeks":[]}');
+  got = JSON.parse(fs.readFileSync(seen, 'utf8')); assert.ok(got.args.includes('web_search="disabled"') && !got.args.includes('--output-schema')); assert.equal(got.args[got.args.indexOf('--model') + 1], 'gpt-x');
+
+  fake({ err: 'WARNING: x\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.' }); await assert.rejects(chat(req(false)), /codex login/);
+  fake({ err: 'Error: Unknown feature flag: view_image' }); await assert.rejects(chat(req(false)), /aktualisieren/);
+  fake({ out: [{ type: 'turn.failed', error: { message: 'You hit your usage limit' } }] }); await assert.rejects(chat(req(false)), (e: any) => e.status === 429);
+});
+
 test('anthropic: server tools and pause_turn continuation', async () => {
   const { chat } = await import('../lib/llm');
   env({ LLM_API_STYLE: 'anthropic', LLM_API_KEY: 'k', LLM_MODEL: 'claude-opus-5-5' });
@@ -48,6 +76,19 @@ test('openai: Responses API with web_search; Gemini: native google_search', asyn
   assert.equal((await chat(req(true)) as any).content[0].text, 'A');
   assert.match(calls[0].url, /api\.openai\.com\/v1\/responses$/);
   assert.deepEqual(calls[0].body.tools, [{ type: 'web_search' }]);
+  assert.equal(calls[0].body.max_output_tokens, undefined);
+
+  // the coach searches and changes the plan in the same call
+  calls = stubFetch(() => ({ output: [{ type: 'function_call', call_id: 'c1', name: 'move_workout', arguments: '{"to":"x"}' }] }));
+  const r2: any = await chat({ ...req(true), tools: [{ name: 'move_workout', description: 'd', input_schema: { type: 'object' } }] });
+  assert.deepEqual(r2, { content: [{ type: 'tool_use', id: 'c1', name: 'move_workout', input: { to: 'x' } }], stop_reason: 'tool_use' });
+  assert.equal(calls[0].body.tools[1].name, 'move_workout');
+
+  // plan creation: newer OpenAI models reject max_tokens, other endpoints keep it
+  calls = stubFetch(() => ({ choices: [{ message: { content: 'P' } }] }));
+  await chat(req(false)); assert.equal('max_tokens' in calls[0].body, false);
+  env({ LLM_API_STYLE: 'openai', LLM_BASE_URL: 'http://localhost:11434/v1', LLM_MODEL: 'qwen' });
+  await chat(req(false)); assert.equal(calls[1].body.max_tokens, 100);
 
   env({ LLM_API_STYLE: 'openai', LLM_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta/openai/', LLM_API_KEY: 'k', LLM_MODEL: 'gemini-2.5-flash' });
   calls = stubFetch(() => ({ candidates: [{ content: { parts: [{ text: 'G' }] } }] }));
@@ -56,17 +97,27 @@ test('openai: Responses API with web_search; Gemini: native google_search', asyn
   assert.deepEqual(calls[0].body.tools, [{ google_search: {} }]);
 });
 
-test('template mode: local model or failing search gives "no template", not an error', async () => {
+test('plan mode: no web search, one call with the built-in knowledge; the coach may search', async () => {
   const { POST } = await import('../app/api/ai/route');
   const A = await import('../lib/auth');
   A.register('llm@example.de', 'langes-passwort-1');
   const cookie = `lw_session=${A.login('llm@example.de', 'langes-passwort-1').token}`;
-  const ask = async () => { const r = await POST(new Request('http://x', { method: 'POST', headers: { cookie }, body: JSON.stringify({ mode: 'template', web: true, json: true, messages: [{ role: 'user', content: '5 km Plan' }] }) }) as any); return { status: r.status, j: await r.json() }; };
-  env({ LLM_API_STYLE: 'openai', LLM_BASE_URL: 'http://localhost:1234/v1', LLM_MODEL: 'local' });
-  let r = await ask();
-  assert.equal(r.status, 200); assert.equal(r.j.content[0].text, 'null'); assert.match(r.j.note, /keine Websuche/);
   env({ LLM_API_STYLE: 'anthropic', LLM_API_KEY: 'k', LLM_MODEL: 'claude-opus-5-5' });
-  globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: 'web search disabled' } }), { status: 400 })) as any;
-  r = await ask();
-  assert.equal(r.status, 200); assert.match(r.j.note, /web search disabled/);
+  const calls = stubFetch(() => ({ content: [{ type: 'text', text: '{"weeks":[]}' }], stop_reason: 'end_turn' }));
+  const ask = (mode: string) => POST(new Request('http://x', { method: 'POST', headers: { cookie }, body: JSON.stringify({ mode, web: true, json: true, messages: [{ role: 'user', content: 'PLANAUFTRAG' }] }) }) as any);
+  assert.equal((await (await ask('plan')).json()).content[0].text, '{"weeks":[]}');
+  assert.equal(calls.length, 1); assert.equal(calls[0].body.tools, undefined);
+  assert.match(JSON.stringify(calls[0].body.system), /Spitzenumfang nach Zielzeit/);
+  await ask('coach');
+  assert.equal(calls[1].body.tools[0].type, 'web_search_20260318');
+});
+
+test('slow answers: spaces keep the request alive, errors stay visible, quick answers unchanged', async () => {
+  const { keepAlive } = await import('../lib/keepalive');
+  const later = (r: Response) => new Promise<Response>(res => setTimeout(() => res(r), 60));
+  const quick = Response.json({ error: 'x' }, { status: 429 });
+  assert.equal(await keepAlive(Promise.resolve(quick), 50), quick);
+  const text = await (await keepAlive(later(Response.json({ a: 1 })), 10)).text();
+  assert.match(text, /^ {2,}{/); assert.deepEqual(JSON.parse(text), { a: 1 });
+  assert.deepEqual(await (await keepAlive(later(quick.clone()), 10)).json(), { error: 'x', status: 429 });
 });

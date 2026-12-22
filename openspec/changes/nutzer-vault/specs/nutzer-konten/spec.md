@@ -38,7 +38,7 @@ Nutzer MUST sich mit E-Mail und Passwort anmelden. Passwörter MUST nur als sich
 - **THEN** bleibt er abgemeldet, und die Meldung verrät nicht, ob die E-Mail existiert
 
 #### Scenario: Abmelden
-- **WHEN** ein angemeldeter Nutzer auf „Abmelden“ klickt
+- **WHEN** die Sitzung über `POST /api/auth/logout` beendet wird (die Oberfläche hat keinen Knopf dafür)
 - **THEN** ist die Sitzung beendet, und jede weitere Anfrage verlangt eine neue Anmeldung
 
 ### Requirement: Schutz vor Durchprobieren
