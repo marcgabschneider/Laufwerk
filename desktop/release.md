@@ -15,3 +15,12 @@
 - ein Konto bei ChatGPT, Claude (Abo) oder Gemini (Google-Konto, ab 18 Jahren). Laufwerk führt dich beim ersten Start durch die Einrichtung; ohne KI geht es auch.
 
 Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfassungen davon an die gewählte KI.
+
+**Neu in 0.2.0:**
+
+- Einrichtung in drei Schritten beim ersten Start, mit ChatGPT, Claude oder Gemini
+- Der Coach legt einzelne Workouts an, ändert und löscht sie, auch ohne Trainingsplan
+- Chatfenster groß machen oder auf das Logo der KI minimieren
+- Läufe aus Intervals.icu laden beim Öffnen von selbst und zuverlässiger
+
+Wer schon Laufwerk hat, installiert einfach die neue Version darüber. Die Daten bleiben erhalten.

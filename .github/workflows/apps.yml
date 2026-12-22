@@ -1,6 +1,6 @@
 # Baut Mac- und Windows-App, öffnet sie zur Probe und stellt sie unter „Releases“ zum Herunterladen bereit.
-# Dasselbe Release neu bauen: git tag -f v0.1.0 && git push -f origin v0.1.0
-# Neue Version: "version" in desktop/package.json erhöhen, committen, dann: git tag v0.2.0 && git push origin v0.2.0
+# Dasselbe Release neu bauen: git tag -f v0.2.0 && git push -f origin v0.2.0
+# Neue Version: "version" in desktop/package.json erhöhen, committen, dann: git tag v0.3.0 && git push origin v0.3.0
 name: Apps
 on:
   workflow_dispatch: # nur bauen und prüfen, ohne Veröffentlichung
