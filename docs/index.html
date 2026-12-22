@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Laufwerk – Lauf-Dashboard mit KI-Coach</title>
+<meta name="description" content="Laufwerk zeigt deine Läufe, schreibt mit dir einen Trainingsplan und schickt die Workouts auf deine Uhr. Kostenlos für Windows und Mac.">
+<meta property="og:title" content="Laufwerk – Lauf-Dashboard mit KI-Coach">
+<meta property="og:description" content="Deine Läufe, dein Trainingsplan, dein Coach. Kostenlos für Windows und Mac.">
+<meta property="og:image" content="https://marcgabschneider.github.io/Laufwerk/media/uebersicht.webp">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><path fill='%23D9531E' d='M0 4h5v14H0zm8 0h5v14H8zm8 0h5v14h-5z'/></svg>">
+<style>
+@font-face{font-family:"Barlow Condensed";font-weight:600;src:url(fonts/BarlowCondensed-600.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"Barlow Condensed";font-weight:700;src:url(fonts/BarlowCondensed-700.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Barlow;font-weight:400;src:url(fonts/Barlow-400.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Barlow;font-weight:500;src:url(fonts/Barlow-500.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Barlow;font-weight:600;src:url(fonts/Barlow-600.woff2) format("woff2");font-display:swap}
+:root{--ground:#F1F3F0;--ink:#15201C;--ink-2:#48534E;--line:#C4CBC5;--accent:#D9531E;--track:#B8431A;color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--ground);color:var(--ink);font:17px/1.6 Barlow,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:700;line-height:1.05;margin:0;text-wrap:balance}
+h2{font-size:clamp(2rem,4.4vw,3.2rem)} h3{font-size:1.5rem}
+p{margin:0;max-width:62ch} a{color:inherit;text-underline-offset:3px}
+video,img{display:block;width:100%;height:auto}
+.in{width:min(1240px,100%);margin-inline:auto;padding-inline:max(20px,3vw)}
+.btn{display:inline-flex;align-items:center;gap:12px;min-height:56px;padding:8px 22px;border-radius:10px;background:var(--accent);color:#fff;text-decoration:none;font-weight:600;line-height:1.2}
+.btn svg{width:24px;height:24px;flex:none;fill:currentColor} .btn small{display:block;font-weight:400;font-size:.86rem}
+.btn:hover{background:var(--track)} .btn.alt{background:#fff;color:var(--ink)} .btn.alt:hover{background:#E4E8E4}
+.btn:focus-visible,a:focus-visible,video:focus-visible{outline:3px solid #fff;outline-offset:3px;box-shadow:0 0 0 6px var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:12px}
+
+.hero{position:relative;background:var(--ink);color:#fff;isolation:isolate;min-height:min(86vh,800px);display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+.hero>video{position:absolute;inset:0;height:100%;object-fit:cover;z-index:-2}
+.hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#0b1210e0 0,#0b1210a0 48%,#0b121040 100%)}
+.brand{display:flex;align-items:center;gap:12px;font:700 1.7rem "Barlow Condensed",sans-serif;padding-block:22px}
+.brand i{width:24px;height:16px;background:repeating-linear-gradient(90deg,var(--accent) 0 6px,transparent 6px 9px)}
+.hero .txt{align-self:end;padding-block:40px clamp(40px,8vh,88px);display:grid;gap:22px}
+h1{font-size:clamp(2.9rem,8vw,6.2rem);line-height:.96;max-width:12ch}
+.hero p{font-size:clamp(1.1rem,1.6vw,1.3rem);max-width:46ch} .hero .fine{font-size:.95rem}
+
+.film{background:var(--ink);color:#fff;padding-block:0 clamp(56px,8vw,110px)}
+.film .in{display:grid;gap:22px} .film video{border-radius:12px;background:#000;aspect-ratio:16/9}
+.film h2{padding-top:clamp(40px,6vw,72px)}
+
+.feat{padding-block:clamp(56px,8vw,110px);display:grid;gap:clamp(64px,9vw,130px)}
+.f{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(24px,4vw,64px);align-items:center}
+.f:nth-child(even){grid-template-columns:minmax(0,8fr) minmax(0,4fr)} .f:nth-child(even)>div{order:2}
+.f>div{display:grid;gap:16px} .f p{color:var(--ink-2)}
+figure{margin:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 24px 60px -30px #15201c66}
+
+.start{background:var(--accent);color:#fff;padding-block:clamp(56px,8vw,110px)}
+.start .in{display:grid;gap:36px} .start figure{border:0}
+ol{list-style:none;margin:0;padding:0;display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));counter-reset:n}
+ol li{counter-increment:n;display:grid;gap:8px;align-content:start} ol li::before{content:counter(n);width:46px;height:46px;border-radius:50%;background:#fff;color:var(--track);display:grid;place-items:center;font:700 1.5rem "Barlow Condensed",sans-serif}
+
+.info{padding-block:clamp(56px,8vw,110px)} .info .in{display:grid;gap:48px clamp(32px,5vw,80px);grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.info h2{font-size:1.9rem;margin-bottom:14px} .info p+p{margin-top:12px} .info p{color:var(--ink-2)}
+footer{background:var(--ink);color:#DCE1DC;padding-block:48px;font-size:.95rem} footer .in{display:grid;gap:22px} footer p{max-width:90ch}
+@media(max-width:860px){.f,.f:nth-child(even){grid-template-columns:minmax(0,1fr)}.f:nth-child(even)>div{order:0}.hero::after{background:#0b1210a8}.hero .btn{width:100%}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <video data-auto muted loop playsinline preload="none" poster="media/hero.jpg" aria-hidden="true" tabindex="-1"><source src="media/hero.mp4" type="video/mp4"></video>
+  <div class="in"><div class="brand"><i aria-hidden="true"></i>Laufwerk</div></div>
+  <div class="in txt">
+    <h1>Dein Lauftraining an einem Ort</h1>
+    <p>Laufwerk zeigt deine Läufe, schreibt mit dir einen Trainingsplan und schickt die Workouts auf deine Uhr. Mit einem Coach, dem du einfach schreibst.</p>
+    <div class="row" id="download">
+      <a class="btn" href="https://github.com/marcgabschneider/Laufwerk/releases/latest/download/Laufwerk-win-x64.exe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M0 3.449 9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801"/></svg><span>Download für Windows<small>Windows 10 und 11</small></span></a>
+      <a class="btn" href="https://github.com/marcgabschneider/Laufwerk/releases/latest/download/Laufwerk-mac-arm64.dmg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><span>Download für Mac<small>Apple-Chip (M1 und neuer)</small></span></a>
+      <a class="btn alt" href="https://github.com/marcgabschneider/Laufwerk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>GitHub-Repo<small>Quellcode ansehen</small></span></a>
+    </div>
+    <p class="fine">Kostenlos und quelloffen. <a href="https://github.com/marcgabschneider/Laufwerk/releases/latest/download/Laufwerk-mac-x64.dmg">Version für Macs mit Intel-Chip</a></p>
+  </div>
+</header>
+
+<main>
+<section class="film"><div class="in">
+  <h2>Laufwerk im Überblick</h2>
+  <video controls muted playsinline preload="none" poster="media/film.webp" aria-label="Kurzfilm ohne Ton: Laufen, Uhr, Trainingsplanung und Laufwerk am Bildschirm"><source src="media/film.mp4" type="video/mp4"></video>
+</div></section>
+
+<div class="in feat">
+  <section class="f"><div><h2>Ein Plan, der zu dir passt</h2>
+    <p>Du nennst Strecke, Termin und Zielzeit. Der Coach liest deine letzten Wochen und schreibt daraus einen Plan bis zum Wettkampf, mit Aufbau, Entlastungswochen und deinen Wünschen.</p></div>
+    <figure><video data-auto muted loop playsinline preload="none" poster="media/plan.webp" aria-label="Aufnahme: Trainingsplan für einen Halbmarathon anlegen"><source src="media/plan.mp4" type="video/mp4"></video></figure></section>
+  <section class="f"><div><h2>Schreib deinem Coach</h2>
+    <p>Keine Zeit am Samstag? Müde Beine? Sag es ihm. Er verschiebt, ändert oder streicht die Einheit, auf Wunsch auch ganz ohne Trainingsplan. Seine letzte Änderung nimmst du mit einem Klick zurück.</p></div>
+    <figure><video data-auto muted loop playsinline preload="none" poster="media/coach.webp" aria-label="Aufnahme: Der Coach ändert eine Einheit im Kalender"><source src="media/coach.mp4" type="video/mp4"></video></figure></section>
+  <section class="f"><div><h2>Vom Kalender auf die Uhr</h2>
+    <p>Geplantes und Gelaufenes stehen nebeneinander. Ein Klick auf „Synchronisieren“ sendet die nächsten 14 Tage über Intervals.icu an deine Uhr, mit Pace-Vorgaben für jeden Abschnitt.</p></div>
+    <figure><img src="media/kalender.webp" width="1360" height="850" loading="lazy" alt="Kalender mit gelaufenen und geplanten Einheiten"></figure></section>
+  <section class="f"><div><h2>Sieh, wie fit du bist</h2>
+    <p>Fitness, Ermüdung und Form, Wochenumfänge, Pace-Zonen und Prognosen von 5 km bis Marathon. Neue Bestzeiten erkennt Laufwerk von selbst.</p></div>
+    <figure><img src="media/uebersicht.webp" width="1360" height="850" loading="lazy" alt="Übersicht mit Fitnesswerten und nächster Einheit"></figure></section>
+  <section class="f"><div><h2>Jeder Lauf im Detail</h2>
+    <p>Pace, Puls und Höhe im Verlauf, dazu Kilometer-Splits und Intervalle.</p></div>
+    <figure><img src="media/lauf.webp" width="1360" height="850" loading="lazy" alt="Detailansicht eines Intervalltrainings"></figure></section>
+</div>
+
+<section class="start"><div class="in">
+  <h2>In drei Schritten startklar</h2>
+  <ol>
+    <li><h3>KI verbinden</h3><p>ChatGPT, Claude oder Gemini mit deinem eigenen Konto. Die Anmeldung öffnet sich im Browser. Es geht auch ohne KI.</p></li>
+    <li><h3>Intervals.icu verbinden</h3><p>Der kostenlose Dienst holt deine Läufe von Garmin, Coros, Polar, Suunto und anderen.</p></li>
+    <li><h3>Profil ausfüllen</h3><p>Ein paar Angaben, damit Coach und Plan zu dir passen.</p></li>
+  </ol>
+  <figure><video data-auto muted loop playsinline preload="none" poster="media/start.webp" aria-label="Aufnahme: der erste Start von Laufwerk"><source src="media/start.mp4" type="video/mp4"></video></figure>
+</div></section>
+
+<section class="info"><div class="in">
+  <div><h2>Deine Daten</h2><p>Läufe, Pläne und Chats liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfassungen davon an die KI, die du gewählt hast. Geplante Workouts gehen an Intervals.icu.</p></div>
+  <div><h2>Das brauchst du</h2><p>Ein kostenloses Konto bei Intervals.icu. Für den Coach ein Konto bei ChatGPT, ein Claude-Abo oder ein Google-Konto (ab 18 Jahren). Es gelten die Nutzungsgrenzen deines Kontos.</p></div>
+  <div><h2>Beim ersten Öffnen</h2><p>Die App ist nicht bei Microsoft oder Apple registriert, deshalb kommt einmal eine Warnung.</p><p><b>Windows:</b> Weitere Informationen → Trotzdem ausführen.</p><p><b>Mac:</b> Laufwerk in „Programme“ ziehen und starten. Dann Systemeinstellungen → Datenschutz &amp; Sicherheit → Dennoch öffnen.</p></div>
+</div></section>
+</main>
+
+<footer><div class="in">
+  <div class="row"><a href="#download">Download</a> · <a href="https://github.com/marcgabschneider/Laufwerk">GitHub</a> · <a href="https://github.com/marcgabschneider/Laufwerk/blob/main/LICENSE">MIT-Lizenz</a></div>
+  <p>Alle Aufnahmen aus Laufwerk zeigen eine erfundene Läuferin. Wartezeiten der KI sind herausgeschnitten. Laufvideos: <a href="https://mixkit.co">Mixkit</a>.</p>
+  <p>Kein offizielles Produkt von Garmin, Intervals.icu, OpenAI, Anthropic oder Google. Keine medizinische Beratung.</p>
+</div></footer>
+<script>
+// plays clips only while they are visible; with reduced motion they stay still and get controls
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const seen = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? e.target.play().catch(() => {}) : e.target.pause()), { threshold: .25 });
+document.querySelectorAll('video[data-auto]').forEach(v => still ? v.closest('.hero') || (v.controls = true) : seen.observe(v));
+</script>
+</body>
+</html>

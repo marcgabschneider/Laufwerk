@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel] # Apple-Chips sind bei GitHub oft ausgebucht
         ki: [claude-cli, codex-cli, gemini-cli]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
