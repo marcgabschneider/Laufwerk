@@ -1,4 +1,5 @@
 # Baut Mac- und Windows-App, öffnet sie zur Probe und stellt sie unter „Releases“ zum Herunterladen bereit.
+# Dasselbe Release neu bauen: git tag -f v0.1.0 && git push -f origin v0.1.0
 # Neue Version: "version" in desktop/package.json erhöhen, committen, dann: git tag v0.2.0 && git push origin v0.2.0
 name: Apps
 on:
@@ -16,7 +17,9 @@ jobs:
       fail-fast: false # fehlt GitHub ein Mac, erscheint trotzdem die Windows-App
       matrix:
         include:
-          - { os: macos-latest, build: dmg, files: 'desktop/dist/*.dmg' }
+          # beide Macs bauen beide DMGs: Apple-Rechner sind bei GitHub oft ausgebucht
+          - { os: macos-latest, arch: arm64, build: dmg, files: 'desktop/dist/*.dmg' }
+          - { os: macos-15-intel, arch: x64, build: dmg, files: 'desktop/dist/*.dmg' }
           - { os: windows-latest, build: exe, files: 'desktop/dist/*.exe' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -44,11 +47,11 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: desktop
         run: |
-          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" dist/Laufwerk-mac-arm64.dmg
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" dist/Laufwerk-mac-${{ matrix.arch }}.dmg
           cp -R "$RUNNER_TEMP/dmg/Laufwerk.app" "$RUNNER_TEMP/"
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict "$RUNNER_TEMP/Laufwerk.app"
-          codesign --verify --deep --strict dist/mac/Laufwerk.app
+          for a in dist/mac dist/mac-arm64; do codesign --verify --deep --strict $a/Laufwerk.app; done
           node test/start.mjs "$RUNNER_TEMP/Laufwerk.app/Contents/MacOS/Laufwerk"
       - name: Windows-App öffnen und prüfen
         if: runner.os == 'Windows'

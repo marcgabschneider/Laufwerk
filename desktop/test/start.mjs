@@ -30,6 +30,12 @@ try {
   ok(await a.until(`document.querySelector('#coach #c-input') && /Trainingshistorie verbinden/.test(document.body.innerText)`), 'window shows Laufwerk without login');
   ok((await a.ev(`return (await (await fetch('/api/me')).json()).ai.active`)) === true, 'AI is ready');
   const r = await a.ev(post('/api/ai', { mode: 'coach', messages: [{ role: 'user', content: 'Hallo' }] })); ok(r.content?.[0]?.text === 'Antwort der KI', 'coach answers ' + JSON.stringify(r).slice(0, 200));
+  // new best time from an imported run: adjust the date and save
+  await a.ev(`const f = new FormData(); f.append('files', new File(['Activity Type,Date,Favorite,Title,Distance,Calories,Time,Avg HR,Max HR\\nRunning,2026-09-20 07:00:12,false,"Lauf",10.05,800,00:41:10,148,165\\n'], 'lauf.csv')); await fetch('/api/import', { method: 'POST', body: f })`);
+  await a.cdp('Page.reload'); await a.until(`document.querySelector('[data-act=pb-edit]')`);
+  await a.ev(`document.querySelector('[data-act=pb-edit]').click(); const d = document.querySelector('#pb-date'); window.pbBefore = d.value; d.value = '2026-09-19'; d.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-act=pb-save]').click()`);
+  const saved = await a.until(`(await (await fetch('/api/doc?path=data/users/local/profile')).json()).data?.profile?.efforts?.some(e => e.date === '2026-09-19')`);
+  ok(saved && await a.ev(`return window.pbBefore === '2026-09-20' && !document.querySelector('[data-act=pb-edit]')`), 'best time saved with the changed date');
   if (process.env.SCREENSHOT) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from((await a.cdp('Page.captureScreenshot')).result.data, 'base64'));
   await a.close(); await sleep(500);
   ok(await fetch(a.url).then(() => false, () => true), 'closing the window ends the server');

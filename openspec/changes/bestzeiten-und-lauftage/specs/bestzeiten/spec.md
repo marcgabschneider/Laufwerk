@@ -13,11 +13,15 @@ Das System MUST für 5 km, 10 km, Halbmarathon und Marathon den schnellsten Lauf
 - **THEN** erscheint für diese Strecke kein Vorschlag
 
 ### Requirement: Vorschlag übernehmen, anpassen oder verwerfen
-Der Nutzer MUST jeden Vorschlag übernehmen, mit geänderter Strecke und Zeit übernehmen oder verwerfen können. Ein übernommener Lauf MUST nicht erneut vorgeschlagen werden, auch wenn die angepasste Zeit langsamer ist. Nach dem Verwerfen MUST für diese Strecke nur noch ein schnellerer Lauf vorgeschlagen werden.
+Der Nutzer MUST jeden Vorschlag übernehmen, mit geänderter Strecke, Zeit und geändertem Datum übernehmen oder verwerfen können. Ein übernommener Lauf MUST nicht erneut vorgeschlagen werden, auch wenn die angepasste Zeit langsamer ist. Nach dem Verwerfen MUST für diese Strecke nur noch ein schnellerer Lauf vorgeschlagen werden.
 
 #### Scenario: Zeit angepasst
 - **WHEN** der Nutzer 37:36 auf 37:50 korrigiert und speichert
 - **THEN** ist 37:50 gespeichert und derselbe Lauf wird nicht wieder vorgeschlagen
+
+#### Scenario: Datum angepasst
+- **WHEN** der Nutzer beim Anpassen ein anderes Datum einträgt und speichert
+- **THEN** steht die Bestzeit mit diesem Datum bei den Bestleistungen, und derselbe Lauf wird nicht wieder vorgeschlagen
 
 #### Scenario: Verworfen
 - **WHEN** der Nutzer den Vorschlag 37:36 verwirft

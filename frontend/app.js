@@ -308,7 +308,7 @@ function viewHeute() {
 }
 
 /** Neue Bestzeiten (5 km, 10 km, HM, Marathon) aus den Aktivitäten: übernehmen, anpassen oder verwerfen */
-let PB = null; // { k, km, time } while adjusting
+let PB = null; // { k, km, time, date } while adjusting
 const pbList = () => E.pbCandidates(S.activities, S.profile.efforts, S.profile.pbDismissed);
 function pbCard() {
   const list = pbList();
@@ -316,16 +316,17 @@ function pbCard() {
   return `<div class="card stack" style="gap:10px"><div class="card-h" style="margin:0"><h3>Neue Bestzeit erkannt</h3></div>
     ${list.map(c => PB && PB.k === c.act ? `<div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:10px">
         <div class="fgrid"><label class="f">Strecke km<input type="text" id="pb-km" data-pb="km" value="${esc(PB.km)}" inputmode="decimal"></label>
-        <label class="f">Zeit<input type="text" id="pb-time" data-pb="time" value="${esc(PB.time)}" placeholder="h:mm:ss / mm:ss"></label></div>
+        <label class="f">Zeit<input type="text" id="pb-time" data-pb="time" value="${esc(PB.time)}" placeholder="h:mm:ss / mm:ss"></label>
+        <label class="f">Datum<input type="date" id="pb-date" data-pb="date" value="${esc(PB.date)}" max="${E.isoDate(new Date())}"></label></div>
         <div class="row"><button class="btn dark" data-act="pb-save" data-k="${esc(c.act)}">Speichern</button><button class="btn ghost" data-act="pb-cancel">Abbrechen</button></div></div>`
       : `<div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:10px">
         <span><b>${esc(E.distLabel(c.distance))} in <span class="mono">${E.fmtTime(c.time)}</span></b> <span class="small muted">${esc(fmtDate(c.date))} · ${esc(c.name || 'Lauf')} · gemessen ${fmtNum(c.actDistance / 1000, 2)} km</span></span>
         <span class="row"><button class="btn dark small" data-act="pb-accept" data-k="${esc(c.act)}">Übernehmen</button><button class="btn small" data-act="pb-edit" data-k="${esc(c.act)}">Anpassen</button><button class="btn ghost small" data-act="pb-dismiss" data-k="${esc(c.act)}">Verwerfen</button></span></div>`).join('')}
   </div>`;
 }
-function pbTake(k, distance, time) {
+function pbTake(k, distance, time, date) {
   const c = pbList().find(x => x.act === k); if (!c) return;
-  S.profile.efforts = (S.profile.efforts || []).concat([{ distance, time, date: c.date, source: 'pb', act: c.act }]);
+  S.profile.efforts = (S.profile.efforts || []).concat([{ distance, time, date: date || c.date, source: 'pb', act: c.act }]);
   PB = null; derive(); save('profile'); render(); toast('Bestzeit gespeichert');
 }
 
@@ -1286,12 +1287,13 @@ document.addEventListener('click', e => {
     case 'chat-del-yes': S.confirmChatDel = false; S.chats = S.chats.filter(c => c.id !== S.chatId); openChat(null); save('chat'); render(); toast('Chat gelöscht'); break;
     case 'undo-plan': if (S.planUndo) { S.plan = JSON.parse(S.planUndo); S.planUndo = null; save('plan'); render(); toast('Planänderungen zurückgenommen'); } break;
     case 'pb-accept': { const c = pbList().find(x => x.act === el.dataset.k); if (c) pbTake(c.act, c.distance, c.time); break; }
-    case 'pb-edit': { const c = pbList().find(x => x.act === el.dataset.k); if (c) { PB = { k: c.act, km: String(c.distance / 1000).replace('.', ','), time: E.fmtTime(c.time) }; render(); } break; }
+    case 'pb-edit': { const c = pbList().find(x => x.act === el.dataset.k); if (c) { PB = { k: c.act, km: String(c.distance / 1000).replace('.', ','), time: E.fmtTime(c.time), date: c.date }; render(); } break; }
     case 'pb-cancel': PB = null; render(); break;
     case 'pb-save': {
       const distance = (parseFloat(String(PB.km).replace(',', '.')) || 0) * 1000, time = E.parseRaceTime(PB.time, distance);
       if (!(distance > 0) || !(time > 0)) { toast('Bitte Strecke und Zeit angeben.'); break; }
-      pbTake(el.dataset.k, distance, time); break;
+      if (!PB.date || PB.date > E.isoDate(new Date())) { toast('Bitte ein gültiges Datum angeben.'); break; }
+      pbTake(el.dataset.k, distance, time, PB.date); break;
     }
     case 'pb-dismiss': {
       const c = pbList().find(x => x.act === el.dataset.k); if (!c) break;
