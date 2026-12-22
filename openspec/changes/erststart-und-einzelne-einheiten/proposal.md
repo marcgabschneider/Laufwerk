@@ -10,6 +10,7 @@ Der Coach konnte Einheiten nur ändern, wenn ein Trainingsplan vorhanden war. Be
 - Einmaliger Startbildschirm mit drei Schritten: KI, Intervals.icu, Profil. Danach eine kurze Überleitung zur normalen Oberfläche.
 - ChatGPT, Claude und neu Gemini, jeweils mit Anmeldung im Browser. Auswahl auch in den Einstellungen, Laufwerk geht auch ohne KI.
 - Abrufe aus Intervals.icu werden bei Störungen wiederholt, prüfen immer die ganze Historie, übernehmen Korrekturen und laufen beim Öffnen von selbst.
+- Das Chatfenster lässt sich groß machen und auf das Logo der KI minimieren.
 - Entfällt: Popup, eigenes Einrichtungsfenster und KI-Menü der Desktop-App.
 
 ## Capabilities
@@ -18,6 +19,7 @@ Der Coach konnte Einheiten nur ändern, wenn ein Trainingsplan vorhanden war. Be
 - `erststart`: Startbildschirm und Auswahl der KI.
 - `einzelne-einheiten`: Einheiten ohne Trainingsplan.
 - `intervals-abruf`: zuverlässiges Lesen aus Intervals.icu.
+- `chatfenster`: Größe des Chatfensters.
 
 ### Modified Capabilities
 

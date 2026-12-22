@@ -910,7 +910,8 @@ function viewCoach() {
   const rd = ck && ck.date === TODAY ? E.readiness(ck, S.derived.metrics, S.profile.restHR) : null;
   const msgs = S.chat.map(m => `<div class="msg ${m.role === 'user' ? 'user' : m.role === 'sys' ? 'sys' : 'ai'}">${m.role === 'user' ? esc(m.content).replace(/\n/g, '<br>') : mdLite(m.content)}</div>`).join('');
   return `<div class="coach-h stack"><div class="row" style="justify-content:space-between"><h2>Coach</h2>
-      <div class="row" style="gap:6px">${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">Tagesform ${rd.score}</span>` : ''}<button class="btn" data-act="checkin">${rd ? 'Check-in ändern' : 'Check-in'}</button><button class="btn" data-act="week-review" ${CAP.sample && !S.coachBusy ? '' : 'disabled'}>Woche auswerten</button><button class="btn ghost coach-x" data-act="coach-close" aria-label="Coach schließen">✕</button></div></div>
+      <div class="row" style="gap:6px"><button class="btn ghost coach-i" data-act="coach-big" aria-label="${COACH === 'gross' ? 'Chat an die Seite' : 'Chat groß'}" title="${COACH === 'gross' ? 'An die Seite' : 'Groß'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${COACH === 'gross' ? 'M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7' : 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'}"/></svg></button><button class="btn ghost coach-i" data-act="coach-min" aria-label="Chat minimieren" title="Minimieren"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></div></div>
+      <div class="row" style="gap:6px">${rd ? `<span class="pill ${rd.level === 'go' ? 'good' : rd.level === 'caution' ? 'warn' : 'bad'}">Tagesform ${rd.score}</span>` : ''}<button class="btn" data-act="checkin">${rd ? 'Check-in ändern' : 'Check-in'}</button><button class="btn" data-act="week-review" ${CAP.sample && !S.coachBusy ? '' : 'disabled'}>Woche auswerten</button></div>
       <div class="row chat-bar" style="gap:6px"><select id="chat-pick" aria-label="Gespeicherte Chats" ${S.coachBusy ? 'disabled' : ''}>${S.chats.slice().sort((a, b) => b.updated - a.updated).map(c => `<option value="${c.id}" ${c.id === S.chatId ? 'selected' : ''}>${c.items.length ? esc(chatLabel(c)) : 'Neuer Chat'}</option>`).join('')}</select>
         <button class="btn" data-act="chat-new" ${S.coachBusy || !S.chat.length ? 'disabled' : ''}>Neuer Chat</button>
         ${S.chat.length && !S.coachBusy ? (S.confirmChatDel ? '<button class="btn danger" data-act="chat-del-yes">Wirklich löschen</button><button class="btn ghost" data-act="chat-del-no">Abbrechen</button>' : '<button class="btn ghost" data-act="chat-del">Chat löschen</button>') : ''}</div>
@@ -924,6 +925,7 @@ function viewCoach() {
 /** Coach column next to every view. Keeps the draft, the focus and the scroll position; no DOM change when nothing changed */
 let coachHtml = '';
 function renderCoach() {
+  renderCoachSize();
   const html = viewCoach(); if (html === coachHtml) return;
   coachHtml = html;
   const i = $('#c-input'), m = $('#msgs'), draft = i ? i.value : '', focus = i && document.activeElement === i ? [i.selectionStart, i.selectionEnd] : null;
@@ -933,8 +935,23 @@ function renderCoach() {
   if (focus) { n.focus({ preventScroll: true }); n.setSelectionRange(...focus); }
   if (top == null) scrollChat(); else $('#msgs').scrollTop = top;
 }
-/** Narrow screens: the coach column is a panel on top of the page */
-function openCoach(on = true) { $('#coach').classList.toggle('open', on); $('#coach-fab').setAttribute('aria-expanded', String(on)); if (on) scrollChat(); }
+// Chat window: 'seite' next to the page, 'gross' instead of it, 'klein' = only the logo of the AI. Narrow screens start small, there 'seite' covers the page
+const narrow = matchMedia('(max-width:1099px)');
+let COACH = narrow.matches ? 'klein' : localStorage.getItem('lw-coach') || 'seite';
+narrow.addEventListener('change', () => setCoach(narrow.matches ? 'klein' : localStorage.getItem('lw-coach') || 'seite'));
+function setCoach(size) {
+  COACH = size; if (!narrow.matches && size !== 'gross') localStorage.setItem('lw-coach', size);
+  renderCoach(); scrollChat();
+}
+const openCoach = () => { if (COACH === 'klein') setCoach('seite'); };
+/** Going to another page: make room for it */
+const clearCoach = () => { if (narrow.matches) setCoach('klein'); else if (COACH === 'gross') setCoach('seite'); };
+function renderCoachSize() {
+  $('.shell').dataset.coach = COACH; const fab = $('#coach-fab'), ai = (srv() || {}).ai || {}, k = ai.active && KIS.find(x => x.style === ai.style);
+  fab.hidden = COACH !== 'klein'; fab.title = 'Coach öffnen'; fab.setAttribute('aria-label', 'Coach öffnen' + (k ? ` (${k.name})` : ''));
+  const logo = `<span>${k ? k.logo.replace(/gem/g, 'fab') : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H11l-5 4v-4H4z"/></svg>'}</span>`;
+  if (fab.dataset.logo !== logo) { fab.dataset.logo = logo; fab.innerHTML = logo; }
+}
 
 let coachCtl = null;
 /** Weekly review: the first question comes from the app, the coach evaluates after the answer (see "Wochenrückblick" in coach.md) */
@@ -1368,14 +1385,15 @@ function bindDrop() {
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act],[data-tab]');
   if (!el) return;
-  if (el.classList.contains('tab')) { S.tab = el.dataset.tab; SHEET = null; openCoach(false); renderSheet(); render(); window.scrollTo(0, 0); return; }
+  if (el.classList.contains('tab')) { S.tab = el.dataset.tab; SHEET = null; clearCoach(); renderSheet(); render(); window.scrollTo(0, 0); return; }
   const act = el.dataset.act;
   // overlay backdrop closes only on direct backdrop click
   if ((act === 'close-sheet' || act === 'close-ck' || act === 'close-act') && e.target !== el) return;
   switch (act) {
     case 'coach-open': openCoach(); { const i = $('#c-input'); if (i) i.focus({ preventScroll: true }); } break;
-    case 'coach-close': openCoach(false); break;
-    case 'goto': S.tab = el.dataset.tab; SHEET = null; CK = null; openCoach(false); renderSheet(); render(); window.scrollTo(0, 0); break;
+    case 'coach-min': setCoach('klein'); $('#coach-fab').focus({ preventScroll: true }); break;
+    case 'coach-big': setCoach(COACH === 'gross' ? 'seite' : 'gross'); $('#coach [data-act=coach-big]').focus({ preventScroll: true }); break;
+    case 'goto': S.tab = el.dataset.tab; SHEET = null; CK = null; clearCoach(); renderSheet(); render(); window.scrollTo(0, 0); break;
     case 'open-day': openDay(el.dataset.date); break;
     case 'close-sheet': case 'close-sheet-btn': SHEET = null; renderSheet(); break;
     case 'checkin': openCheckin(); break;
@@ -1535,7 +1553,7 @@ document.addEventListener('toggle', e => { if (e.target.id === 's-edit' && SHEET
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && ACT) { ACT = null; renderAct(); return; }
   if (e.key === 'Escape' && (SHEET || CK)) { SHEET = null; CK = null; renderSheet(); renderCheckin(); }
-  else if (e.key === 'Escape') openCoach(false);
+  else if (e.key === 'Escape') clearCoach();
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'c-input') { e.preventDefault(); const v = e.target.value; e.target.value = ''; coachSend(v); }
 });
 $$('.tab').forEach(t => t.addEventListener('keydown', e => {

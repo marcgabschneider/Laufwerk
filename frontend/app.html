@@ -242,20 +242,31 @@ button.ev.done{cursor:pointer}
 button.ev.done:hover{filter:brightness(.96)}
 
 /* coach */
-/* right column, always visible: --top = height of the header (set in app.js) */
+/* data-coach on .shell: seite = right column, gross = instead of the page, klein = only the logo of the AI. --top = height of the header (set in app.js) */
 .coach{position:sticky;top:calc(var(--top,60px) + env(safe-area-inset-top,0px));height:calc(100dvh - var(--top,60px) - env(safe-area-inset-top,0px));align-self:start;display:flex;flex-direction:column;min-width:0;background:var(--ground);border-left:1px solid var(--line)}
 .coach-h{padding:12px 16px;border-bottom:1px solid var(--line)}
 .coach .btn{min-height:36px;padding:6px 10px;font-size:.85rem}
 .msgs{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 16px;display:grid;gap:10px;align-content:start}
 .chat-bar{flex-wrap:wrap}.chat-bar select{flex:1 1 150px;min-width:0;width:auto}
-.coach-x,.coach-fab{display:none}
+.coach-i{width:36px;padding:0!important;justify-content:center}.coach-i svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.shell[data-coach=klein]{grid-template-columns:minmax(0,1fr)}.shell[data-coach=klein] .coach{display:none}
+.shell[data-coach=klein] main{padding-bottom:110px}
+.shell[data-coach=gross]{grid-template-columns:minmax(0,1fr)}.shell[data-coach=gross] main{display:none}
+.shell[data-coach=gross] .coach{border-left:0}
+.shell[data-coach=gross] .coach>*{padding-inline:max(16px,calc((100% - 860px)/2))}
+.coach-fab{position:fixed;right:22px;bottom:22px;z-index:24;width:64px;height:64px;padding:0;border:0;background:none;cursor:pointer;border-radius:50%}
+.coach-fab span{display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);box-shadow:0 4px 14px rgb(0 0 0/.22)}
+.coach-fab svg{width:34px;height:34px}
+.coach-fab:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+/* a little jump for joy; only the picture moves, so the pointer never loses the button */
+.coach-fab:hover span,.coach-fab:focus-visible span{animation:sprung .55s cubic-bezier(.3,.7,.4,1) forwards}
+@keyframes sprung{0%{transform:none}20%{transform:translateY(2px) scale(1.06,.94)}55%{transform:translateY(-20px) scale(1.2)}80%{transform:translateY(-7px) scale(1.14)}100%{transform:translateY(-10px) scale(1.16)}}
 @media (max-width:1099px){
   .shell{grid-template-columns:minmax(0,1fr)}
   main{padding-bottom:120px}
-  .coach{display:none;position:fixed;right:0;bottom:0;height:auto;align-self:stretch;width:min(480px,100%);z-index:25;box-shadow:-10px 0 30px rgb(0 0 0/.15)}
-  .coach.open{display:flex}
-  .coach-x{display:inline-flex}
-  .coach-fab{display:inline-flex;position:fixed;right:16px;bottom:16px;z-index:24;box-shadow:0 4px 14px rgb(0 0 0/.25)}
+  .coach{position:fixed;right:0;bottom:0;height:auto;align-self:stretch;width:min(480px,100%);z-index:25;box-shadow:-10px 0 30px rgb(0 0 0/.15)}
+  .shell[data-coach=gross] .coach{width:100%;box-shadow:none}
+  .coach-fab{right:16px;bottom:16px}
 }
 @media (max-width:760px){
   .coach{bottom:calc(56px + env(safe-area-inset-bottom,0px))}
@@ -284,7 +295,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .drop.over{border-color:var(--accent);background:var(--accent-soft)}
 .spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;display:inline-block}
 @keyframes sp{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+@media (prefers-reduced-motion:reduce){.coach-fab:hover span,.coach-fab:focus-visible span{animation:none;transform:scale(1.1)}.spin{animation:none}}
 /* first start: covers the interface */
 .start{position:fixed;inset:0;z-index:50;overflow:auto;background:var(--ground);transition:opacity .45s}
 .start.weg{opacity:0;pointer-events:none}
@@ -334,11 +345,11 @@ details summary{cursor:pointer;font-weight:600}
     <span class="sync" id="sync" hidden>lokal</span>
   </div>
 </header>
-<div class="shell">
+<div class="shell" data-coach="seite">
   <main id="main"></main>
   <aside class="coach" id="coach" aria-label="Coach"></aside>
 </div>
-<button class="btn primary coach-fab" id="coach-fab" data-act="coach-open" aria-controls="coach" aria-expanded="false">Coach</button>
+<button class="coach-fab" id="coach-fab" data-act="coach-open" aria-controls="coach" hidden></button>
 <div id="overlay"></div>
 <div class="toast" id="toast" hidden></div>
 

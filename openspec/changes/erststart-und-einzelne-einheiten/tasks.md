@@ -13,7 +13,11 @@
 
 - [x] 3.1 Wiederholungen, ganze Historie, Korrekturen, automatischer Abruf
 
-## 4. Abnahme
+## 4. Chatfenster
 
-- [x] 4.1 Tests, Typprüfung und `desktop/test/start.mjs` bestehen
-- [ ] 4.2 Anmeldung mit echtem ChatGPT- und Google-Konto in der App
+- [x] 4.1 Groß, an der Seite, minimiert auf das Logo der KI
+
+## 5. Abnahme
+
+- [x] 5.1 Tests, Typprüfung und `desktop/test/start.mjs` bestehen
+- [ ] 5.2 Anmeldung mit echtem ChatGPT- und Google-Konto in der App

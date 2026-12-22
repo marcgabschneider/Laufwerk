@@ -92,6 +92,13 @@ try {
   await press('#w-target'); await a.cdp('Input.insertText', { text: '45:00' }); await press('#w-name'); await a.cdp('Input.insertText', { text: 'Testlauf' });
   ok(await a.ev(`return document.querySelector('#w-name').value === 'Testlauf' && document.querySelector('#w-target').value === '45:00'`), 'next field takes the text right away');
   await press('#w-target'); await a.cdp('Input.insertText', { text: '0' }); await press('[data-tab=daten]'); ok(await a.ev(`return !!document.querySelector('#p-name')`), 'the click after typing counts');
+  // chat window: small shows the logo of the AI, large takes the whole page
+  const chat = () => a.ev(`const v = x => !!document.querySelector(x).getClientRects().length; return [v('#main'), v('#coach'), v('#coach-fab')].map(Number).join('')`);
+  await press('[data-act=coach-min]'); ok(await chat() === '101' && await a.ev(`return document.querySelector('#coach-fab').ariaLabel === 'Coach öffnen (Claude)' && !!document.querySelector('#coach-fab svg[fill="#D97757"]')`), 'chat minimized to the logo');
+  { const [x, y] = await a.ev(`const r = document.querySelector('#coach-fab').getBoundingClientRect(); return [r.left + 32, r.top + 32]`); await a.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(320); await shot(a, '8-sprung'); }
+  await a.cdp('Page.reload'); await a.until(`document.querySelector('#start').hidden`); ok(await chat() === '101', 'stays minimized after a restart');
+  await press('#coach-fab'); ok(await chat() === '110', 'a click brings it back'); await press('[data-act=coach-big]'); ok(await chat() === '010', 'large'); await shot(a, '9-gross');
+  await press('[data-tab=plan]'); ok(await chat() === '110', 'another page moves it to the side');
   // the AI can be changed later in the settings
   await a.ev(`document.querySelector('[data-tab=daten]').click()`); ok(await a.until(`document.querySelectorAll('#main .ki').length === 3 && document.querySelector('#main .ki[data-style=claude-cli]').ariaPressed === 'true'`), 'settings show the AI');
   await a.ev(`document.querySelector('#main .ki').scrollIntoView({ block: 'center' })`); await shot(a, '7-einstellungen');
