@@ -122,9 +122,11 @@ test('mapping and splits', () => {
   assert.equal(splits[2].partial, true);
   assert.ok(series.length <= 700 && series[0].hr === 150);
   // the way: 200 m east, 100 m north, only the shape leaves the server
-  const way = I.trackShape([...Array(20).fill(53.5), null, ...Array.from({ length: 20 }, (_, i) => 53.5 + i / 19 * 0.0009)], [...Array.from({ length: 20 }, (_, i) => 10 + i / 19 * 0.00302), null, ...Array(20).fill(10.00302)]);
+  const { pts: way, map } = I.trackShape([...Array(20).fill(53.5), null, ...Array.from({ length: 20 }, (_, i) => 53.5 + i / 19 * 0.0009)], [...Array.from({ length: 20 }, (_, i) => 10 + i / 19 * 0.00302), null, ...Array(20).fill(10.00302)]);
   assert.deepEqual([way[0], way[20], way[40]!.map(v => Math.round(v / 10))], [[0, 501], null, [100, 0]]);
-  assert.deepEqual(I.trackShape(Array(50).fill(53.5), Array(50).fill(10)), [], 'treadmill'); assert.deepEqual(I.trackShape(undefined, undefined), []);
+  // its corner on the world map: 10° E, 53.5009° N; 100 units are 0.000302 degrees of longitude
+  assert.ok(Math.abs(map!.x - 190 / 360) < 1e-9 && Math.abs(map!.y - 0.32323) < 1e-3 && Math.abs(map!.k * 360 * 1000 - 0.00302) < 1e-4, JSON.stringify(map));
+  assert.deepEqual(I.trackShape(Array(50).fill(53.5), Array(50).fill(10)), { pts: [] }, 'treadmill'); assert.deepEqual(I.trackShape(undefined, undefined), { pts: [] });
   assert.ok(I.windows('2024-06-01', new Date('2026-12-07T10:00:00Z')).length === 3);
 });
 

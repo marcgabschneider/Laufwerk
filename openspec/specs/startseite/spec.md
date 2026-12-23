@@ -7,7 +7,7 @@ Zeigt den heutigen Tag: vor dem Lauf die geplante Einheit, danach den erledigten
 ## Requirements
 
 ### Requirement: Erledigter Lauf
-Gibt es heute einen Lauf, MUST die Startseite statt der geplanten Einheit dessen Werte zeigen: Distanz, Zeit, Ø Pace und, soweit vorhanden, Ø Puls, Ø Kadenz und Anstieg. Mit GPS-Daten MUST sie die Strecke als Linie ohne Karte zeigen; Koordinaten MUST NOT an die Oberfläche gehen.
+Gibt es heute einen Lauf, MUST die Startseite statt der geplanten Einheit dessen Werte zeigen: Distanz, Zeit, Ø Pace und, soweit vorhanden, Ø Puls, Ø Kadenz und Anstieg. Mit GPS-Daten MUST sie die Strecke als Linie zeigen, dahinter blass und grau die Karte; ebenso MUST die Workout-Ansicht sie zeigen. Ohne Karte (offline) MUST die Linie bleiben. Kartenstücke MUST der Server von Laufwerk holen, nur für den gezeigten Ausschnitt und mit der Angabe „© OpenStreetMap“. Koordinaten MUST NOT an die KI gehen.
 
 #### Scenario: Geplanter Lauf erledigt
 - **WHEN** der heutige Lauf übernommen wurde

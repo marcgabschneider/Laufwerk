@@ -215,15 +215,17 @@ export function splitsAndSeries(st: Record<string, any[]>, cadFactor = 1) {
   return { splits, series };
 }
 
-/** Form der Strecke als Linie: [x, y] von 0 bis 1000 ohne Koordinaten, null = Lücke; leer ohne GPS (Laufband) */
-export function trackShape(lat: any[] = [], lng: any[] = []): ([number, number] | null)[] {
+/** Strecke als Linie: pts = [x, y] von 0 bis 1000, null = Lücke; leer ohne GPS (Laufband).
+ *  map = Lage auf der Weltkarte (Web-Mercator, 0 bis 1): Ecke x, y und Länge k einer Einheit von pts */
+export function trackShape(lat: any[] = [], lng: any[] = []): { pts: ([number, number] | null)[]; map?: { x: number; y: number; k: number } } {
   const step = Math.max(1, Math.floor(lat.length / 400));
   const pts = lat.map((la, i) => [la, lng[i]]).filter((_, i) => i % step === 0 || i === lat.length - 1).map(p => p.every(v => typeof v === 'number' && isFinite(v)) && (p[0] || p[1]) ? p as [number, number] : null);
-  const ok = pts.filter(p => p !== null); if (ok.length < 10) return [];
+  const ok = pts.filter(p => p !== null); if (ok.length < 10) return { pts: [] };
   const range = (k: 0 | 1) => { const v = ok.map(p => p[k]); return [Math.min(...v), Math.max(...v)]; };
   const [la0, la1] = range(0), [ln0, ln1] = range(1), f = Math.cos((la0 + la1) / 2 * Math.PI / 180); // Längengrade liegen bei uns enger beieinander
-  const size = Math.max(la1 - la0, (ln1 - ln0) * f); if (size < 0.0003) return []; // unter etwa 30 m
-  return pts.map(p => p && [Math.round((p[1] - ln0) * f / size * 1000), Math.round((la1 - p[0]) / size * 1000)]);
+  const size = Math.max(la1 - la0, (ln1 - ln0) * f); if (size < 0.0003) return { pts: [] }; // unter etwa 30 m
+  return { pts: pts.map(p => p && [Math.round((p[1] - ln0) * f / size * 1000), Math.round((la1 - p[0]) / size * 1000)]),
+    map: { x: (ln0 + 180) / 360, y: (1 - Math.asinh(Math.tan(la1 * Math.PI / 180)) / Math.PI) / 2, k: size / 1000 / f / 360 } };
 }
 
 /** Alle Werte, Intervalle, km-Splits und Kurven einer Aktivität; gesucht über die Startzeit (UTC) */

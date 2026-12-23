@@ -236,19 +236,24 @@ function details(start) {
   d.load.catch(() => { delete DETAILS[start]; }); // the next look tries again
   return d;
 }
-/** The way as a line, without a map */
-function trackSvg(pts) {
-  const P = (pts || []).filter(Boolean); if (!P.length) return '';
+/** The way as a line, behind it faintly the map. ratio = width to height of the picture, tiles = how many pieces of the map side by side */
+function trackSvg(track, ratio, tiles) {
+  const { pts, map } = track || {}, P = (pts || []).filter(Boolean); if (!P.length) return '';
   const w = Math.max(...P.map(p => p[0])), h = Math.max(...P.map(p => p[1]));
   let pen = false; const d = pts.map(p => { if (!p) { pen = false; return ''; } const c = (pen ? 'L' : 'M') + p[0] + ' ' + p[1]; pen = true; return c; }).join('');
-  return `<svg class="track" viewBox="-40 -40 ${w + 80} ${h + 80}" role="img" aria-label="Gelaufene Strecke"><path d="${d}"/><circle cx="${P[0][0]}" cy="${P[0][1]}" r="22"/></svg>`;
+  const VH = Math.max(h, w / ratio) * 1.25, VW = VH * ratio, vx = (w - VW) / 2, vy = (h - VH) / 2;
+  const z = Math.min(17, Math.max(3, Math.round(Math.log2(tiles / (VW * map.k))))), n = 2 ** z, t = 1 / n / map.k, col = x => Math.floor((map.x + x * map.k) * n), row = y => Math.floor((map.y + y * map.k) * n);
+  let img = '';
+  for (let x = col(vx); x <= col(vx + VW); x++) for (let y = row(vy); y <= row(vy + VH); y++) if (x >= 0 && y >= 0 && x < n && y < n)
+    img += `<image href="/api/karte?z=${z}&amp;x=${x}&amp;y=${y}" x="${((x / n - map.x) / map.k).toFixed(1)}" y="${((y / n - map.y) / map.k).toFixed(1)}" width="${(t + 1).toFixed(1)}" height="${(t + 1).toFixed(1)}" onerror="this.remove()"/>`;
+  return `<figure class="track"><svg viewBox="${vx.toFixed(1)} ${vy.toFixed(1)} ${VW.toFixed(1)} ${VH.toFixed(1)}" role="img" aria-label="Gelaufene Strecke"><radialGradient id="map-fade"><stop offset=".6" stop-opacity="0"/><stop offset="1"/></radialGradient><g class="map">${img}</g><rect class="fade" x="${vx.toFixed(1)}" y="${vy.toFixed(1)}" width="${VW.toFixed(1)}" height="${VH.toFixed(1)}"/><path class="edge" d="${d}"/><path d="${d}"/><circle cx="${P[0][0]}" cy="${P[0][1]}" r="${(VH / 55).toFixed(1)}"/></svg><figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></figcaption></figure>`;
 }
 /** Today's run instead of today's plan */
 function doneHero(runs, planned) {
   const a = runs.reduce((x, y) => y.distance > x.distance ? y : x), d = hasDetails(a) ? details(a.start) : null, s = (d && d.data && d.data.summary) || {};
   if (d && !d.data && !d.shown) { d.shown = true; d.load.then(() => { if (S.tab === 'heute' && !typing()) render(); }, () => {}); }
   const kv = (k, v, u = '') => v ? `<div><span class="eyebrow">${k}</span><span class="v num">${v}${u ? `<small>${u}</small>` : ''}</span></div>` : '';
-  const title = planned ? planned.day.title : a.name || 'Lauf', track = d && d.data ? trackSvg(d.data.track) : '';
+  const title = planned ? planned.day.title : a.name || 'Lauf', track = d && d.data ? trackSvg(d.data.track, 1.3, 2) : '';
   return `<div class="wk-hero done ${track ? 'with-track' : ''}">
       <div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</div>
       <div class="row"><h2>${esc(title)}</h2><span class="pill good">erledigt</span></div>
@@ -652,7 +657,7 @@ function renderAct() {
     const alt = miniChart(ser.map(p => ({ x: p.t, y: p.alt })), { color: 'var(--ink-2)', label: 'Höhe', fmt: v => Math.round(v) + ' m', area: true, h: 110 });
     const pw = miniChart(ser.map(p => ({ x: p.t, y: p.pw })), { color: 'var(--warn)', label: 'Leistung', fmt: v => Math.round(v) + ' W', clip: true, h: 120 });
     const sec = (t, inner) => inner ? `<div class="stack" style="gap:4px"><span class="eyebrow">${t}</span>${inner}</div>` : '';
-    body += sec('Puls (bpm)', hr) + sec(run ? 'Pace (/km)' : 'Tempo (km/h)', pc) + sec('Höhe', alt) + sec('Leistung', pw);
+    body += sec('Strecke', trackSvg(D.track, innerWidth < 620 ? 1.3 : 2.4, innerWidth < 620 ? 2 : 4)) + sec('Puls (bpm)', hr) + sec(run ? 'Pace (/km)' : 'Tempo (km/h)', pc) + sec('Höhe', alt) + sec('Leistung', pw);
     const sp = D.splits || [];
     if (sp.length) {
       const fastest = Math.min(...sp.filter(x => !x.partial).map(x => x.duration / (x.distance / 1000)));

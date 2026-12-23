@@ -50,10 +50,14 @@ const icu = http.createServer(async (req, res) => {
   send({ id: 'i0', name: 'Test Läufer', sportSettings: [] });
 }).listen(0, '127.0.0.1');
 await new Promise(r => icu.on('listening', r));
+// fake map: every piece is the same picture; keeps what was asked for
+const tiles = [], PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const map = http.createServer((req, res) => { tiles.push(req.url); res.writeHead(200, { 'content-type': 'image/png' }); res.end(PNG); }).listen(0, '127.0.0.1');
+await new Promise(r => map.on('listening', r));
 // fake GitHub: a newer version whose file does not match its checksum
 const release = http.createServer((req, res) => { if (/datei/.test(req.url)) return res.end('kein Installer'); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ tag_name: 'v99.1.0', assets: ['win-x64.exe', 'win-arm64.exe', 'mac-arm64.dmg', 'mac-x64.dmg'].map(n => ({ name: 'Laufwerk-' + n, size: 14, digest: 'sha256:' + '0'.repeat(64), browser_download_url: `http://${req.headers.host}/datei` })) })); }).listen(0, '127.0.0.1');
 await new Promise(r => release.on('listening', r));
-fs.writeFileSync(path.join(home, 'einstellungen.env'), `CLAUDE_BIN=${cli}\nINTERVALS_BASE_URL=http://127.0.0.1:${icu.address().port}\n`);
+fs.writeFileSync(path.join(home, 'einstellungen.env'), `CLAUDE_BIN=${cli}\nINTERVALS_BASE_URL=http://127.0.0.1:${icu.address().port}\nLAUFWERK_KARTE_URL=${process.env.KARTE || `http://127.0.0.1:${map.address().port}/{z}/{x}/{y}`}\n`);
 let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : process.env.GITHUB_ACTIONS ? '::error::' : 'FAIL ') + m); if (!c) bad++; };
 
 let running; // closed after a failure too, otherwise it disturbs the next run
@@ -93,6 +97,8 @@ try {
   ok(await a.until(`document.querySelector('#start').hidden && !document.querySelector('.shell').inert && document.querySelector('#coach #c-input')`), 'transition to Laufwerk'); await shot(a, '5-laufwerk');
   // today's run: its values and the way instead of the plan, and a talk about it
   ok(await a.until(`document.querySelector('.wk-hero .track path')`) && await a.ev(`const t = document.querySelector('.wk-hero').innerText; return /Lauf von heute/.test(t) && /9,00/.test(t) && /5:00/.test(t) && /172/.test(t)`), 'start page shows the finished run'); await shot(a, '5-erledigt');
+  if (!process.env.KARTE) ok(await a.until(`[...document.querySelectorAll('.wk-hero .map image')].length`) && await a.ev(`const at = [...document.querySelectorAll('.wk-hero .track image')].map(i => i.getAttribute('href')); return at.length < 13 && (await Promise.all(at.map(u => fetch(u)))).every(r => r.ok) && (await fetch('/api/karte?z=99&x=0&y=0')).status === 400`)
+    && tiles.every(t => { const [, z, x, y] = t.split('/').map(Number), n = 2 ** z; return Math.abs(x / n - 190 / 360) < 0.001 && Math.abs(y / n - 0.3232) < 0.002; }), 'the map of the right place lies behind the way');
   await a.ev(`document.querySelector('.wk-hero [data-act=open-act]').click()`); ok(await a.until(`document.querySelector('.act-sheet table')`), 'its details open');
   ok(await a.ev(`const c = [...document.querySelectorAll('.act-sheet [data-curve]')], r = c[0].getBoundingClientRect(), move = (el, x) => el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: r.top + 40 }));
     move(c[0], r.left + r.width * (44 + 628 / 2) / 680); const tips = c.map(x => x.querySelector('.tip')).map(t => t.hidden ? '' : t.textContent); window.curveTips = tips;
