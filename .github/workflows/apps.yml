@@ -1,6 +1,6 @@
 # Baut Mac- und Windows-App, öffnet sie zur Probe und stellt sie unter „Releases“ zum Herunterladen bereit.
-# Dasselbe Release neu bauen: git tag -f v0.2.0 && git push -f origin v0.2.0
-# Neue Version: "version" in desktop/package.json erhöhen, committen, dann: git tag v0.3.0 && git push origin v0.3.0
+# Dasselbe Release neu bauen: git tag -f v0.1.0 && git push -f origin v0.1.0
+# Neue Version: "version" in desktop/package.json erhöhen, committen, dann: git tag v0.2.0 && git push origin v0.2.0
 name: Apps
 on:
   workflow_dispatch: # nur bauen und prüfen, ohne Veröffentlichung
@@ -63,5 +63,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # beide Jobs versuchen das Anlegen, der zweite findet das Release schon vor
-          gh release create "$TAG" --title "Laufwerk $TAG" --notes-file desktop/release.md || gh release view "$TAG" > /dev/null
+          gh release create "$TAG" --latest=false --title "Laufwerk $TAG" --notes-file desktop/release.md || gh release view "$TAG" > /dev/null
           gh release upload "$TAG" ${{ matrix.files }} --clobber
+          # erst mit allen drei Dateien zeigen die Download-Links der Website auf diese Version
+          if [ "$(gh release view "$TAG" --json assets --jq '.assets | length')" -ge 3 ]; then gh release edit "$TAG" --latest; fi

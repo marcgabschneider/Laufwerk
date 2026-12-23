@@ -1,7 +1,7 @@
 {
   "name": "laufwerk-desktop",
   "productName": "Laufwerk",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Laufwerk als Desktop-App: eigenes Fenster, Server läuft im Hintergrund",
   "author": "Laufwerk",
@@ -19,10 +19,14 @@
   },
   "build": {
     "appId": "de.laufwerk.app",
-    "files": ["main.js"],
+    "files": [
+      "main.js"
+    ],
     "afterPack": "./server-kopieren.js",
     "artifactName": "${productName}-${os}-${arch}.${ext}",
-    "directories": { "output": "dist" },
+    "directories": {
+      "output": "dist"
+    },
     "mac": {
       "category": "public.app-category.healthcare-fitness",
       "identity": "-",
@@ -30,6 +34,8 @@
       "notarize": false,
       "darkModeSupport": true
     },
-    "win": { "target": "nsis" }
+    "win": {
+      "target": "nsis"
+    }
   }
 }

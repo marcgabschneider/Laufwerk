@@ -16,11 +16,13 @@
 
 Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfassungen davon an die gewählte KI.
 
-**Neu in 0.2.0:**
+**Das ist drin:**
 
 - Einrichtung in drei Schritten beim ersten Start, mit ChatGPT, Claude oder Gemini
 - Der Coach legt einzelne Workouts an, ändert und löscht sie, auch ohne Trainingsplan
 - Chatfenster groß machen oder auf das Logo der KI minimieren
+- Antworten des Coaches schön formatiert, mit Claude schon beim Schreiben zu lesen
+- Nach dem Lauf zeigt die Startseite deine Werte und die Strecke, mit einem Klick besprichst du ihn mit dem Coach
 - Läufe aus Intervals.icu laden beim Öffnen von selbst und zuverlässiger
 
-Wer schon Laufwerk hat, installiert einfach die neue Version darüber. Die Daten bleiben erhalten.
+Wer schon Laufwerk hat (auch 0.2.0), installiert diese Version einfach darüber. Die Daten bleiben erhalten.
