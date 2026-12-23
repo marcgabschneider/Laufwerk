@@ -515,7 +515,7 @@ function weekHtml(w, current) {
     if (!day) { cells.push(`<div class="day rest ${isToday ? 'today-d' : ''}"${free}><span class="dn">${E.DOW_DE[d]} ${E.parseDate(date).getDate()}.</span><span class="muted small">Ruhetag</span>${done.length ? `<span class="done-mark small">✓ ${fmtNum(done.reduce((s, a) => s + a.distance, 0) / 1000, 1)} km</span>` : ''}</div>`); continue; }
     cells.push(`<button class="day t-${day.type} ${isToday ? 'today-d' : ''}" data-act="open-day" data-date="${date}"${free}${free && ' draggable="true"'}><span class="bar"></span><span class="dn">${E.DOW_DE[d]} ${E.parseDate(date).getDate()}.</span><span class="tt">${esc(day.title)}${day.error ? ' ⚠' : ''}</span><span class="km">${fmtNum(day.estKm, 1)} km${done.length ? ` <span class="done-mark">✓</span>` : ''}</span></button>`);
   }
-  return `<article class="week ${current ? 'current' : ''}"><div class="week-h"><b>Woche ${w.index}</b><span class="pill plain ${w.phase === 'taper' ? 'warn' : 'neutral'} ph-${w.phase}">${esc(w.phaseLabel)}${w.down ? ' · Entlastung' : ''}</span>
+  return `<article class="week ${current ? 'current' : ''}"><div class="week-h"><b>Woche ${w.index}</b><span class="pill plain ${w.phase === 'taper' ? 'warn' : 'neutral'} ph-${w.phase}">${esc(w.phaseLabel)}${w.down && w.phaseLabel !== 'Entlastung' ? ' · Entlastung' : ''}</span>
     <span class="small muted">${esc(fmtDate(w.start, { day: '2-digit', month: '2-digit' }))}–${esc(fmtDate(end, { day: '2-digit', month: '2-digit' }))}</span>
     <span class="small mono" style="margin-left:auto">geplant ${fmtNum(w.estKm)} km${actual > 0 ? ` · gelaufen ${fmtNum(actual)} km` : ''}</span>
     ${E.isoDate(end) >= TODAY ? `<button class="btn ghost small" data-act="week-coach" data-week="${w.index}" ${CAP.sample && !S.coachBusy ? '' : 'disabled'} title="Woche mit dem Coach anpassen">Anpassen</button>` : ''}
@@ -787,7 +787,7 @@ function hardGoal(goal) {
   const n = planWeeks(goal).length, pred = predictedFor(goal), base = E.trainingBase(S.activities, TODAY), c = E.goalCheck(goal, pred, base && base.weekKm, n);
   return !c.hard ? '' : [c.fast ? `${E.fmtTime(goal.targetTime)} sind sehr ehrgeizig.` : '',
     c.fast ? `Deine Prognose liegt gerade bei ${E.fmtTime(pred)}. Das Ziel ist ${fmtNum(c.gap * 100)} % schneller, in ${n} Wochen.` : '',
-    !c.jump ? '' : base ? `Der Plan startet direkt mit etwa ${c.startKm} km pro Woche, zuletzt waren es bei dir etwa ${fmtNum(base.weekKm)} km.` : `Der Plan startet direkt mit etwa ${c.startKm} km pro Woche, von dir sind noch keine Läufe bekannt.`,
+    !c.jump ? '' : base ? `Der Plan geht gleich zu Beginn auf etwa ${c.startKm} km pro Woche, zuletzt waren es bei dir etwa ${fmtNum(base.weekKm)} km.` : `Der Plan geht gleich zu Beginn auf etwa ${c.startKm} km pro Woche, von dir sind noch keine Läufe bekannt.`,
     'Damit steigt das Verletzungsrisiko. Wenn du es trotzdem willst, wird der Plan so angesetzt; danach kannst du ihn mit dem Coach anpassen.'].filter(Boolean).join(' ');
 }
 /** AI days of one week -> plan days (invalid notation is dropped and listed in bad) */
@@ -1199,7 +1199,7 @@ function viewCoach() {
     </div>
     <div class="msgs" id="msgs">${msgs || `<div class="msg sys">Noch keine Nachrichten. Starte mit einem Check-in oder einer Frage.</div>`}${S.coachBusy ? '<div class="msg ai" id="ai-live"><span class="spin"></span> denkt nach …</div>' : ''}
       ${S.planUndo && !S.coachBusy ? `<div class="msg sys"><button class="btn" data-act="undo-plan">Änderungen des Coaches rückgängig machen</button></div>` : ''}</div>
-    ${modelHtml()}<div class="composer"><textarea id="c-input" aria-label="Nachricht an den Coach" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
+    ${modelHtml()}<div class="composer"><textarea id="c-input" enterkeyhint="send" aria-label="Nachricht an den Coach" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
       ${S.coachBusy ? '<button class="btn" data-act="coach-stop">Stopp</button>' : `<button class="btn primary" data-act="coach-send" ${CAP.sample ? '' : 'disabled'}>Senden</button>`}</div>`;
 }
 /** Coach column next to every view. Keeps the draft, the focus and the scroll position; no DOM change when nothing changed */
@@ -1701,6 +1701,26 @@ document.addEventListener('touchmove', e => {
 }, { passive: true });
 document.addEventListener('touchend', () => { const p = pull; pull = null; if (p && p.d) { if (p.d >= PULL) pullRefresh(); else showPull(0); } });
 document.addEventListener('touchcancel', () => { if (pull) { pull = null; showPull(0); } });
+// Keyboard of the phone: it lies over the page, so chat and windows end above it
+if (window.visualViewport) {
+  const vv = window.visualViewport, root = document.documentElement;
+  const fit = () => {
+    const kb = root.clientHeight - vv.height, open = vv.scale < 1.05 && kb > 120, was = root.classList.contains('kb');
+    root.classList.toggle('kb', open); root.style.setProperty('--vt', `${vv.offsetTop}px`); root.style.setProperty('--kb', `${Math.max(0, kb - vv.offsetTop)}px`);
+    if (open && !was && document.activeElement === $('#c-input')) scrollChat();
+  };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
+}
+// Back button and back swipe of the phone: close what is open, then to the overview, only then out of Laufwerk
+if (matchMedia('(pointer:coarse)').matches) {
+  history.scrollRestoration = 'manual'; // closing a window must not move the page
+  document.addEventListener('click', () => { if (S.booted && !START && history.state !== 'lw') history.pushState('lw', ''); }, true);
+  window.addEventListener('popstate', () => {
+    const top = $('.sheet-bg') || COACH !== 'klein' && narrow.matches;
+    if (top) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    else if (S.tab !== 'heute') { S.tab = 'heute'; render(); window.scrollTo(0, 0); }
+  });
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { newDay(); catchUp(); autoLoad(); } });
 const typing = () => { const e = document.activeElement; return !!e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && !!e.closest('#main'); };
 /** Midnight passed while Laufwerk is open: every view shows the new day. Waits while something is being filled in */

@@ -199,6 +199,8 @@ test('ambitious goals and a high start are recognised with their reasons', () =>
   const hard = E.goalCheck(m(175), 200 * 60, 40, 8); assert.ok(hard.fast && hard.jump && hard.hard);
   const jump = E.goalCheck(m(170), 172 * 60, 35, 16); assert.ok(!jump.fast && jump.jump && jump.startKm === 63);
   assert.equal(E.goalCheck(m(170), 172 * 60, 60, 16).hard, false); assert.equal(E.goalCheck(m(170), 172 * 60, 35, 26).hard, false); // time to be led there
+  for (const n of [17, 18, 19]) assert.ok(E.goalCheck(m(170), 172 * 60, 40, n).jump, `${n} weeks: the short lead-in does not hide the jump`);
+  assert.equal(E.goalCheck(m(170), 172 * 60, 60, 17).jump, false);
   assert.equal(E.goalCheck(m(170), null, null, 16).jump, true); assert.equal(E.goalCheck({ distance: 5000, targetTime: 30 * 60 }, null, null, 16).hard, false); // nothing known
 });
 

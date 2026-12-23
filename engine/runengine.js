@@ -1169,9 +1169,11 @@
     });
   }
 
-  /** Is the target time ambitious? gap = how much faster than the prediction, jump = the plan starts (startKm) well above the current volume */
+  /** Is the target time ambitious? gap = how much faster than the prediction, jump = the plan goes well above the current volume at the start (startKm).
+   *  Fewer than 4 weeks of lead-in are too short to get used to it, so the first table week counts */
   function goalCheck(goal, predicted, weekKm, n) {
-    const gap = predicted ? 1 - goal.targetTime / predicted : 0, startKm = (volumeFrame(goal, n, weekKm).find(w => !w.relief && !w.race) || { km: 0 }).km;
+    const gap = predicted ? 1 - goal.targetTime / predicted : 0, frame = volumeFrame(goal, n, weekKm), lead = n - 16;
+    const startKm = (frame.slice(lead > 0 && lead < 4 ? lead : 0).find(w => !w.relief && !w.race) || { km: 0 }).km;
     // shortcut: a rule of thumb for the possible progress (2 % + 0.25 % per week), tune when plans show otherwise
     const fast = gap > 0.02 + 0.0025 * n, jump = startKm > 1.25 * (weekKm || 20); // unknown: as if 20 km
     return { gap, startKm, fast, jump, hard: fast || jump };

@@ -44,3 +44,11 @@ Zieht der Nutzer am Handy die Seite von ganz oben nach unten, MUST Laufwerk neue
 #### Scenario: Nicht erreichbar
 - **WHEN** der Rechner dabei nicht antwortet
 - **THEN** bleibt die Seite stehen und eine Meldung nennt den Grund
+
+### Requirement: Bedienung am Handy
+Auf schmalen Bildschirmen MUST jedes Feld und jeder Knopf in die Breite passen, auch die Datumsfelder am iPhone. Das System MUST die Seite hinter einem offenen Fenster stillhalten und Chat und Fenster über der Tastatur enden lassen. Die Zurück-Taste MUST zuerst schließen, was offen ist, dann zur Übersicht führen und erst danach Laufwerk verlassen.
+
+#### Scenario: Zurück aus einer Einheit
+- **GIVEN** am Handy ist im Plan eine Einheit geöffnet
+- **WHEN** der Nutzer zurück tippt oder wischt
+- **THEN** schließt sich die Einheit und der Plan steht an derselben Stelle

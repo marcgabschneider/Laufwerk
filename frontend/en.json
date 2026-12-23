@@ -1,4 +1,5 @@
 {
+ "Entlastung": null,
  "de-DE": "en-GB",
  "Montag": "Monday",
  "Dienstag": "Tuesday",
@@ -265,8 +266,8 @@
  "Prognose aus aktueller Form: {0}.": "Prediction from current form: {0}.",
  "{0} sind sehr ehrgeizig.": "{0} is very ambitious.",
  "Deine Prognose liegt gerade bei {0}. Das Ziel ist {1} % schneller, in {2} Wochen.": "Your prediction is currently {0}. The target is {1} % faster, in {2} weeks.",
- "Der Plan startet direkt mit etwa {0} km pro Woche, zuletzt waren es bei dir etwa {1} km.": "The plan starts right away with about {0} km per week; lately you have run about {1} km.",
- "Der Plan startet direkt mit etwa {0} km pro Woche, von dir sind noch keine Läufe bekannt.": "The plan starts right away with about {0} km per week; none of your runs are known yet.",
+ "Der Plan geht gleich zu Beginn auf etwa {0} km pro Woche, zuletzt waren es bei dir etwa {1} km.": "The plan goes right away to about {0} km per week; lately you have run about {1} km.",
+ "Der Plan geht gleich zu Beginn auf etwa {0} km pro Woche, von dir sind noch keine Läufe bekannt.": "The plan goes right away to about {0} km per week; none of your runs are known yet.",
  "Damit steigt das Verletzungsrisiko. Wenn du es trotzdem willst, wird der Plan so angesetzt; danach kannst du ihn mit dem Coach anpassen.": "This raises the risk of injury. If you still want it, the plan is set up like this; afterwards you can adjust it with the coach.",
  "Grundlage": "Base",
  "Aufbau": "Build",
