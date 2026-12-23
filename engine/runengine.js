@@ -522,6 +522,17 @@
     });
   }
 
+  /** Half marathon (HMT) and marathon pace (MT) in s/km that match the goal: equal performance after Riegel */
+  function racePaces(distance, rpPace) {
+    const at = d => rpPace * Math.pow(d / distance, 0.06);
+    return { HMT: at(21097.5), MT: at(42195) };
+  }
+  /** Writes HMT and MT out as pace ranges, so that watch, exports and estimates need not know them; the goal's own pace becomes RP */
+  function expandPaces(dsl, distance, rpPace) {
+    const p = racePaces(distance, rpPace);
+    return String(dsl || '').replace(/\b(HMT|MT)\b/gi, (_, k) => { k = k.toUpperCase(); return Math.abs(p[k] - rpPace) < 0.5 ? 'RP' : fmtPace(p[k] * 0.985) + '-' + fmtPace(p[k] * 1.015); });
+  }
+
   function validateDsl(dsl) {
     try { const s = parseWorkout(dsl); return s.length ? null : 'Leeres Workout'; } catch (e) { return e.message; }
   }
@@ -1284,7 +1295,7 @@
     fitCriticalSpeed, vdot, predictRace, lt1Fraction, computeZones, hrZones, estimateLTHR, zoneOfSpeed,
     activityLoad, loadSeries, summaryMetrics, weeklySeries, intensityDistribution,
     detectRaces, analyzeHistory,
-    parseWorkout, validateDsl, resolveTarget, estimateWorkout, describeWorkout,
+    parseWorkout, validateDsl, racePaces, expandPaces, resolveTarget, estimateWorkout, describeWorkout,
     annotatePlan, planDayByDate,
     fitCrc, encodeFitWorkout, encodeZwo, encodeIcs, zip, crc32, exportBundle, safeName,
     parseCSV, importCsv, decodeFitActivity, importGpx, mergeActivities, ACT_FIELDS, packAct, unpackAct, bestEffortsFromActivities, pbCandidates, sportOf,

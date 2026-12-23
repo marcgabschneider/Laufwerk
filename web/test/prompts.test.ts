@@ -40,7 +40,7 @@ test('distances: all four complete, with a catalog of valid workouts', () => {
     rows.forEach(r => assert.equal((r.match(/`/g) || []).length, 4, r)); // first and last stage
   }
   const dsl = [...(md + catalog).matchAll(/`((?:RUN|WU)[^`]+)`/g)].map(m => m[1]);
-  dsl.forEach(d => assert.equal(E.validateDsl(d), null, d));
+  dsl.forEach(d => assert.equal(E.validateDsl(E.expandPaces(d, 42195, 256)), null, d));
 });
 
 test('coach prompt names every tool for changes, and each exists', () => {

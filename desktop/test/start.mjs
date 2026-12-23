@@ -19,7 +19,7 @@ if (a === 'auth status') { const on = fs.existsSync(flag); console.log(JSON.stri
 if (a === 'auth login') { console.log('https://example.org/anmelden'); setTimeout(() => { fs.writeFileSync(flag, ''); process.exit(0); }, 2500); return; }
 let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {
   const done = s.lastIndexOf('### Tool-Ergebnis') > s.lastIndexOf('### Athlet'), q = s.slice(s.lastIndexOf('### Athlet'));
-  const wk = (index, change) => ({ index, phase: 'build', targetKm: 30, days: [{ dow: 1, type: 'quality', title: 'Schwelle', dsl: 'WU 2km Z2; 3x(8min Z4, 2min Z1); CD 2km Z1' }, { dow: 3, type: 'easy', title: change ? 'Umgebaut' : 'Locker', dsl: 'RUN 9km Z2' }, { dow: 6, type: 'long', title: 'Lang', dsl: 'RUN 14km Z2' }], ...(change ? { strength: [{ dow: 3, title: 'Beine', min: 30, exercises: 'Kniebeugen 3×8; Plank' }] } : {}) });
+  const wk = (index, change) => ({ index, phase: 'build', targetKm: 30, days: [{ dow: 1, type: 'quality', title: 'Schwelle', dsl: 'WU 2km Z2; 3x(8min Z4, 2min Z1); CD 2km Z1' }, { dow: 3, type: 'easy', title: change ? 'Umgebaut' : 'Locker', dsl: change ? 'RUN 7km Z2; 2km HMT' : 'RUN 9km Z2' }, { dow: 6, type: 'long', title: 'Lang', dsl: 'RUN 14km Z2' }], ...(change ? { strength: [{ dow: 3, title: 'Beine', min: 30, exercises: 'Kniebeugen 3×8; Plank' }] } : {}) });
   const plan = l => console.log(JSON.stringify({ type: 'result', result: JSON.stringify({ summary: 'Testplan', rpPace: '4:30', weeks: l }) }));
   if (/Erstelle einen vollständigen/.test(q)) return plan([...q.matchAll(/^W(\\d+): \\d{4}/gm)].map(m => wk(Number(m[1]))));
   if (/Ändere den bestehenden/.test(q)) return plan(/Gib die Wochen ([\\d, ]+) vollständig/.exec(q)[1].split(', ').map(n => wk(Number(n), true)));
@@ -115,6 +115,7 @@ try {
   ok(f > 1.1 && f < 1.2 && k1[k1.length - 1] === k0[k0.length - 1], `more volume for the whole plan (${k0[4]} -> ${k1[4]} km), race week stays`);
   await a.ev(`document.querySelector('[data-act=undo-plan]').click()`); await sleep(600); ok(String(await km()) === String(k0), 'undo brings the old plan back');
   await says(a, 'Bitte umbauen'); await a.until(`${ready} && document.querySelector('[data-act=undo-plan]')`); await sleep(400);
+  ok(await a.ev(`return ${planDoc}.weeks.flatMap(w => w.days).find(d => d.title === 'Umgebaut').dsl === 'RUN 7km Z2; 2km 4:38-4:47'`), 'half marathon pace written out for the goal');
   ok(await a.ev(`return ${planDoc}.weeks.filter(w => w.days.some(d => d.title === 'Umgebaut')).map(w => w.start).join() === '${W3}' && ${kraftDoc}.length === 1`), 'one week rebuilt with strength, the others stay'); await shot(a, '6-woche');
   await a.ev(`document.querySelector('.week:nth-of-type(2) [data-act=week-coach]').click()`); ok(await a.ev(`return /^Ändere Woche 2 \\(\\d/.test(document.querySelector('#c-input').value)`), 'button of a week opens the chat with this week');
   await a.ev(`document.querySelector('[data-act=adjust]').click()`); await shot(a, '6-anpassen'); await a.ev(`document.querySelector('[data-act=adjust-go]').click()`); ok(await a.ev(`return /ganzen Plans um 10/.test(document.querySelector('#c-input').value)`), 'button of the plan offers wishes'); await a.ev(`document.querySelector('#c-input').value = ''`);

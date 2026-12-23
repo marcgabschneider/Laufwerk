@@ -710,6 +710,8 @@ function planWeeks(goal) {
   const mon = E.mondayOf(goal.startDate), n = Math.max(1, Math.round(E.daysBetween(mon, E.mondayOf(goal.raceDate)) / 7) + 1);
   return Array.from({ length: n }, (_, i) => E.isoDate(E.addDays(mon, i * 7)));
 }
+/** HMT and MT in a workout written out for the goal of the plan */
+const withPaces = dsl => S.plan ? E.expandPaces(dsl, S.plan.goal.distance, rpPace()) : String(dsl);
 const kmWith = rp => dsl => E.estimateWorkout(dsl, zonesNow(), rp).distanceM / 1000;
 /** No target time: the AI suggests a realistic one from weeks to race and current form; the user confirms */
 async function suggestTarget(goal, signal) {
@@ -739,8 +741,8 @@ function toDays(aw, start, goal, bad) {
     const dow = Number(d.dow);
     const date = E.isoDate(E.addDays(start, dow));
     if (!(dow >= 0 && dow <= 6) || date < goal.startDate || days.some(x => x.dow === dow)) return;
-    const error = E.validateDsl(d.dsl); if (error) { bad.push({ date, dsl: d.dsl, error }); return; }
-    days.push({ date, dow, type: TYPES.includes(d.type) ? d.type : 'easy', title: String(d.title || 'Lauf').slice(0, 60), dsl: String(d.dsl), notes: String(d.notes || '').slice(0, 300) });
+    const dsl = E.expandPaces(d.dsl, goal.distance, goal.targetTime / (goal.distance / 1000)), error = E.validateDsl(dsl); if (error) { bad.push({ date, dsl: d.dsl, error }); return; }
+    days.push({ date, dow, type: TYPES.includes(d.type) ? d.type : 'easy', title: String(d.title || 'Lauf').slice(0, 60), dsl, notes: String(d.notes || '').slice(0, 300) });
   });
   return days.sort((a, b) => a.dow - b.dow);
 }
@@ -755,12 +757,13 @@ const PLAN_JSON = `{"summary":"3–5 Sätze: Plan-Logik, Umfangsverlauf, wie Wü
 dow: 0=Mo … 6=So. Nur Lauftage in "days". "strength" nur, wenn Krafttraining gewünscht ist, sonst weglassen.`;
 /** Goal, form and habits of the athlete for the planning AI. o = { wish, days, longDay, strength, bold } */
 function planFacts(goal, o) {
-  const pred = predictedFor(goal), base = E.trainingBase(S.activities, TODAY), peak = E.peakVolume(goal.distance, goal.targetTime), from = d => E.isoDate(E.addDays(TODAY, -d));
+  const pace = E.racePaces(goal.distance, goal.targetTime / (goal.distance / 1000)), pred = predictedFor(goal), base = E.trainingBase(S.activities, TODAY), peak = E.peakVolume(goal.distance, goal.targetTime), from = d => E.isoDate(E.addDays(TODAY, -d));
   const recent = S.activities.filter(a => a.date >= from(28)).map(a => `${a.date} ${SPORT_DE[a.sport] || a.sport} ${a.name || ''} · ${fmtNum(a.distance / 1000, 1)} km · ${E.fmtTime(a.duration)}${a.sport === 'run' && a.distance ? ' · ' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km' : ''}${a.hr ? ' · HF ' + Math.round(a.hr) : ''}`).join('\n');
   const l30 = Math.max(0, ...S.activities.filter(a => a.sport === 'run' && a.date >= from(30)).map(a => a.distance / 1000));
   const av = Array.isArray(S.profile.availability) ? S.profile.availability.map((v, i) => `${DOW_LONG[i]}: ${AV_LABEL[v] || 'flexibel'}`).join(', ') + ' (relativ: längere Einheiten auf Tage mit viel Zeit, kürzere auf Tage mit wenig Zeit; „wenig“ ist keine feste Grenze; „keine“ = kein Lauf)' : 'nicht angegeben';
   return `ZIEL: ${goal.name}, ${E.distLabel(goal.distance)} am ${goal.raceDate} (${DOW_LONG[E.dowMon(goal.raceDate)]}).
 ZIELZEIT: ${E.fmtTime(goal.targetTime)} (${E.fmtPace(goal.targetTime / (goal.distance / 1000))}/km).
+HALBMARATHONTEMPO (HMT): ${E.fmtPace(pace.HMT)}/km. MARATHONTEMPO (MT): ${E.fmtPace(pace.MT)}/km, passend zur Zielzeit.
 SPITZENUMFANG FÜR DIESE ZIELZEIT: ${peak.low}–${peak.high} km pro Woche, üblich mit ${peak.days} Lauftagen.
 ${pred ? `PROGNOSE aus aktueller Form: ${E.fmtTime(pred)} (${E.fmtPace(pred / (goal.distance / 1000))}/km).\n` : ''}${o.bold ? 'EHRGEIZIGES ZIEL, BESTÄTIGT: Der Athlet kennt Risiko und Abstand zur Prognose und will es trotzdem. Plane voll auf die Zielzeit.\n' : ''}PLANSTART: ${goal.startDate}. Tage vor dem Planstart weglassen.
 ${base ? `KÜRZESTER LAUF: ${fmtNum(base.minKm, 1)} km mit Ein- und Auslaufen. Lieber einen Lauf weniger als mehrere kurze; kürzer nur, wenn ein Wunsch es verlangt.\n` : ''}LAUFTAGE PRO WOCHE: ${o.days || 'nicht festgelegt – du entscheidest'}.
@@ -895,7 +898,7 @@ async function changePlan({ wish, from, to, target_time }, signal, say) {
     res = await CAP.sample.json(`Ändere den bestehenden Trainingsplan des Athleten.
 
 ÄNDERUNGSWUNSCH (verbindlich): ${String(wish).trim()}
-Setz ihn in jeder betroffenen Woche vollständig um, auch wenn er von Prinzipien, Richtwerten oder früheren Wünschen abweicht. Bedenken gehören nur in "summary". Was der Wunsch nicht berührt, übernimmst du unverändert.
+Setz ihn in jeder betroffenen Woche vollständig um, auch wenn er von Prinzipien, Richtwerten oder früheren Wünschen abweicht. Bedenken gehören nur in "summary". Was der Wunsch nicht berührt, übernimmst du unverändert.${time ? ' Die Zielzeit ist neu: Schreib feste Paces für Halbmarathon- und Marathontempo wieder als HMT und MT.' : ''}
 
 ${planFacts(goal, o)}
 
@@ -909,7 +912,7 @@ ${PLAN_JSON}
   const bad = [], next = weeks.map(w => {
     const aw = (res.weeks || []).find(x => Number(x.index) === w.index);
     if (!aw || !Array.isArray(aw.days)) throw new Error(`Der Plan ist unverändert: In der Antwort fehlt Woche ${w.index}.`);
-    const days = toDays(aw, w.start, { startDate: TODAY }, bad).filter(d => free(d.date) && d.date !== goal.raceDate);
+    const days = toDays(aw, w.start, { ...goal, startDate: TODAY }, bad).filter(d => free(d.date) && d.date !== goal.raceDate);
     return { w, aw, days: days.concat(w.days.filter(d => !free(d.date) || d.date === goal.raceDate)).sort((a, b) => a.dow - b.dow) };
   });
   if (!next.some(x => x.days.length)) throw new Error('Der Plan ist unverändert: Die Antwort enthielt keine Einheiten.');
@@ -957,14 +960,14 @@ function renderSheet() {
   if (!SHEET) { ov.innerHTML = ''; return; }
   const hit = plannedOn(SHEET.date);
   if (!hit) { SHEET = null; ov.innerHTML = ''; return; }
-  const d = hit.day, err = E.validateDsl(SHEET.dsl);
-  const est = err ? null : E.estimateWorkout(SHEET.dsl, zonesNow(), rpPace());
+  const d = hit.day, dsl = withPaces(SHEET.dsl), err = E.validateDsl(dsl);
+  const est = err ? null : E.estimateWorkout(dsl, zonesNow(), rpPace());
   const done = doneFor(SHEET.date);
   ov.innerHTML = `<div class="sheet-bg" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true" aria-label="Einheit">
     <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">${esc(fmtDate(SHEET.date, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(weekName(hit.week))}</span><button class="btn ghost" data-act="close-sheet-btn" aria-label="Schließen">✕</button></div>
     <h2>${esc(d.title)}</h2>
     <div class="row small"><span class="mono">≈ ${est ? fmtNum(est.distanceM / 1000, 1) : '–'} km</span><span class="mono">≈ ${est ? Math.round(est.durationSec / 60) : '–'} min</span><span class="mono">Belastung ${est ? Math.round(est.load) : '–'}</span></div>
-    ${err ? `<p class="note warn">${esc(err)}</p>` : stepsHtml(SHEET.dsl, rpPace())}
+    ${err ? `<p class="note warn">${esc(err)}</p>` : stepsHtml(dsl, rpPace())}
     ${d.notes ? `<p class="ink2">${esc(d.notes)}</p>` : ''}
     ${done.length ? `<p class="note info">Gelaufen: ${done.map(a => `${esc(a.name || 'Lauf')} ${fmtNum(a.distance / 1000, 1)} km in ${E.fmtTime(a.duration)} (${E.fmtPace(a.duration / (a.distance / 1000))}/km)`).join(', ')}</p>` : ''}
     <div class="row"><button class="btn primary" data-act="export-day" ${CAP.downloads && !err ? '' : 'disabled'}>Export (FIT)</button>${SHEET.date >= TODAY ? `<button class="btn" data-act="day-coach" ${CAP.sample && !S.coachBusy ? '' : 'disabled'}>Mit Coach ändern</button>` : ''}</div>
@@ -1015,8 +1018,9 @@ function findWeekForDate(date) {
 function setWorkout(date, fields) {
   const w = findWeekForDate(date);
   if (fields.dsl != null) {
+    fields = { ...fields, dsl: withPaces(fields.dsl) };
     const e = E.validateDsl(fields.dsl); if (e) throw new Error('Ungültige Notation: ' + e);
-    if (!rpPace() && E.parseWorkout(fields.dsl).flatMap(s => s.steps || [s]).some(s => s.target && s.target.type === 'rp')) throw new Error('RP (Renntempo) gibt es nur mit Trainingsplan, bitte Zone oder Pace angeben');
+    if (!rpPace() && /\b(RP|WK|RACE|HMT|MT)\b/i.test(fields.dsl)) throw new Error('Renntempo (RP, HMT, MT) gibt es nur mit Trainingsplan, bitte Zone oder Pace angeben');
   }
   let d = w.days.find(x => x.date === date);
   if (!d) { d = { date, dow: E.dowMon(date), type: 'easy', title: 'Lauf', dsl: 'RUN 40min Z2', notes: '' }; w.days.push(d); w.days.sort((a, b) => a.dow - b.dow); }

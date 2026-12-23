@@ -217,3 +217,13 @@ test('rest day: 7 sessions become 6, the km move to easy runs on days with more 
   assert.equal(d[5], 'RUN 10km Z1'); assert.equal(d[1], 'RUN 13km Z4');
   assert.ok(Math.abs(weeks[0].days.reduce((s, x) => s + kmOf(x.dsl), 0) - before) < 0.6, 'volume kept');
 });
+
+test('half marathon and marathon pace follow from the goal and are written out', () => {
+  const m3 = 10800 / 42.195, p = E.racePaces(42195, m3); // marathon in 3:00
+  assert.equal(E.fmtPace(p.MT), '4:16'); assert.equal(E.fmtPace(p.HMT), '4:06');
+  const dsl = E.expandPaces('WU 3km Z2; 3x(10min HMT, 2min Z1); 20min MT', 42195, m3);
+  assert.equal(dsl, 'WU 3km Z2; 3x(10min 4:02-4:09, 2min Z1); 20min RP');
+  assert.equal(E.parseWorkout(dsl)[1].steps[0].target.type, 'pace');
+  assert.equal(E.expandPaces('2x(15min MT, 1km Z2); 5km HMT', 21097.5, 270), '2x(15min 4:37-4:46, 1km Z2); 5km RP');
+  assert.equal(E.expandPaces('RUN 10km Z2; 5km RP', 21097.5, 270), 'RUN 10km Z2; 5km RP');
+});

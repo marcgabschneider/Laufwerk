@@ -144,3 +144,11 @@ Das System MUST für 5 km, 10 km, Halbmarathon und Marathon einen Katalog typisc
 #### Scenario: Eigener Wunsch
 - **WHEN** der Nutzer eine Einheit will, die nicht im Katalog steht
 - **THEN** wird sie so eingeplant
+
+### Requirement: Blöcke im Halbmarathon- und Marathontempo
+Pläne für Halbmarathon und Marathon MUST Blöcke im Halbmarathon- und Marathontempo enthalten, wobei die Blocklänge das Tempo bestimmt: 10–15 Minuten im Halbmarathontempo, 20–40 Minuten im Marathontempo; auf dem Weg zum Halbmarathon auch 20 Minuten im Halbmarathontempo. Beide Tempos MUST das System aus der Zielzeit berechnen.
+
+#### Scenario: Marathon in 3:00
+- **GIVEN** das Ziel ist ein Marathon in 3:00
+- **WHEN** der Plan 3 × 10 min im Halbmarathontempo enthält
+- **THEN** steht in der Einheit eine Pace von etwa 4:02–4:09/km
