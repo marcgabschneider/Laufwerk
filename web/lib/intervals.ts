@@ -215,6 +215,17 @@ export function splitsAndSeries(st: Record<string, any[]>, cadFactor = 1) {
   return { splits, series };
 }
 
+/** Form der Strecke als Linie: [x, y] von 0 bis 1000 ohne Koordinaten, null = Lücke; leer ohne GPS (Laufband) */
+export function trackShape(lat: any[] = [], lng: any[] = []): ([number, number] | null)[] {
+  const step = Math.max(1, Math.floor(lat.length / 400));
+  const pts = lat.map((la, i) => [la, lng[i]]).filter((_, i) => i % step === 0 || i === lat.length - 1).map(p => p.every(v => typeof v === 'number' && isFinite(v)) && (p[0] || p[1]) ? p as [number, number] : null);
+  const ok = pts.filter(p => p !== null); if (ok.length < 10) return [];
+  const range = (k: 0 | 1) => { const v = ok.map(p => p[k]); return [Math.min(...v), Math.max(...v)]; };
+  const [la0, la1] = range(0), [ln0, ln1] = range(1), f = Math.cos((la0 + la1) / 2 * Math.PI / 180); // Längengrade liegen bei uns enger beieinander
+  const size = Math.max(la1 - la0, (ln1 - ln0) * f); if (size < 0.0003) return []; // unter etwa 30 m
+  return pts.map(p => p && [Math.round((p[1] - ln0) * f / size * 1000), Math.round((la1 - p[0]) / size * 1000)]);
+}
+
 /** Alle Werte, Intervalle, km-Splits und Kurven einer Aktivität; gesucht über die Startzeit (UTC) */
 export async function intervalsActivityDetail(startIso: string) {
   if (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z?$/.test(startIso)) throw new IntervalsError('Ungültige Startzeit');
@@ -230,6 +241,7 @@ export async function intervalsActivityDetail(startIso: string) {
   const cadFactor = run ? 2 : 1; // Lauf-Kadenz liefert die Quelle je Bein, angezeigt werden Schritte pro Minute
   const st: Record<string, any[]> = {};
   for (const s of Array.isArray(streams) ? streams : []) if (s?.type && Array.isArray(s.data)) st[s.type] = s.data;
+  const gps = (Array.isArray(streams) ? streams : []).find((s: any) => s?.type === 'latlng'); // data = Breite, data2 = Länge
   if (!a?.device_watts) delete st.watts; // ohne Leistungsmesser ist „watts“ nur eine Schätzung von Intervals.icu
   const { splits, series } = splitsAndSeries(st, cadFactor);
   const laps = (a?.icu_intervals || []).map((l: any, i: number) => ({
@@ -244,7 +256,7 @@ export async function intervalsActivityDetail(startIso: string) {
     total_calories: a?.calories, avg_temperature_c: a?.average_temp, num_laps: a?.icu_lap_count, device_product: a?.device_name,
     garmin_activity_id: a?.source === 'GARMIN_CONNECT' ? a?.external_id : undefined, intervals_id: a?.id
   };
-  return { ok: true, summary, laps, lapsLabel: 'Intervalle', splits, series };
+  return { ok: true, summary, laps, lapsLabel: 'Intervalle', splits, series, track: trackShape(gps?.data, gps?.data2) };
 }
 
 // ---------------------------------------------------------------- Plan -> Workouts

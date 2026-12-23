@@ -21,7 +21,7 @@ import { chosenAi, command, toolPath } from './ki';
 export type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: any } | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean };
 export type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
 export type Tool = { name: string; description: string; input_schema: any };
-export type ChatReq = { system: string; messages: Msg[]; tools?: Tool[]; maxTokens: number; json: boolean; quick?: boolean; web?: boolean };
+export type ChatReq = { system: string; messages: Msg[]; tools?: Tool[]; maxTokens: number; json: boolean; quick?: boolean; web?: boolean; onText?: (soFar: string) => void };
 export type ChatRes = { content: Block[]; stop_reason: 'end_turn' | 'tool_use' | 'max_tokens' };
 
 export class LlmError extends Error { constructor(msg: string, public status = 502) { super(msg); } }
@@ -147,15 +147,15 @@ function transcript(messages: Msg[]) {
 }
 
 /** Runs a command line tool in its own empty folder, so it sees no project files. files = extra input files; args get the folder; stopOn = message on stderr after which waiting is pointless */
-function runCli(name: string, bin: string, args: (dir: string) => string[], stdin: string, timeoutMs: number, files: Record<string, string> = {}, stopOn?: RegExp): Promise<{ out: string; err: string }> {
+function runCli(name: string, bin: string, args: (dir: string) => string[], stdin: string, timeoutMs: number, files: Record<string, string> = {}, stopOn?: RegExp, onLine?: (line: string) => void): Promise<{ out: string; err: string }> {
   return new Promise((resolve, reject) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'laufwerk-coach-'));
     for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(cwd, f), text);
     const done = () => { clearTimeout(timer); fs.rm(cwd, { recursive: true, force: true }, () => {}); };
     const c = command(bin, args(cwd)), p = spawn(c.bin, c.args, { cwd, env: c.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '', err = '';
+    let out = '', err = '', seen = 0;
     const timer = setTimeout(() => { p.kill('SIGTERM'); reject(new LlmError(`${name} hat nicht rechtzeitig geantwortet`, 504)); }, timeoutMs);
-    p.stdout.setEncoding('utf8').on('data', d => { out += d; }); p.stderr.setEncoding('utf8').on('data', d => { err += d; if (stopOn?.test(err)) p.kill(); });
+    p.stdout.setEncoding('utf8').on('data', d => { out += d; if (onLine) for (let i; (i = out.indexOf('\n', seen)) >= 0; seen = i + 1) onLine(out.slice(seen, i)); }); p.stderr.setEncoding('utf8').on('data', d => { err += d; if (stopOn?.test(err)) p.kill(); });
     p.on('error', e => { done(); reject(new LlmError(`${name}-CLI nicht startbar (${bin}): ${e.message}`, 400)); });
     p.on('close', () => { done(); resolve({ out, err }); });
     p.stdin.on('error', () => {}); // the tool ended before reading everything; its own message follows
@@ -179,15 +179,33 @@ function cliAnswer(so: any): ChatRes {
 const cliInput = (req: ChatReq) => transcript(req.messages) + (req.json ? '' : '\n\n### Deine Antwort als Coach:');
 const cliTimeout = (req: ChatReq) => req.json ? 600_000 : 240_000;
 
+/** The beginning of the answer inside a structured answer that is still being written: {"text":"Hallo, de */
+export function partialText(json: string): string {
+  const m = /^\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)/s.exec(json);
+  try { return m ? JSON.parse(`"${m[1].replace(/\\u[0-9a-f]{0,3}$/i, '')}"`) : ''; } catch { return ''; }
+}
+/** Reads the events of `claude --include-partial-messages` and reports only the text for the athlete, no thinking and no searches */
+function claudeLive(structured: boolean, onText: (soFar: string) => void) {
+  let buf = '', on = false;
+  return (line: string) => {
+    let e: any; try { e = JSON.parse(line).event; } catch { return; }
+    if (e?.type === 'content_block_start') { on = structured ? e.content_block?.name === 'StructuredOutput' : e.content_block?.type === 'text'; if (on) buf = ''; }
+    const d = on && e?.type === 'content_block_delta' && (structured ? e.delta?.partial_json : e.delta?.text);
+    if (d) { buf += d; const t = structured ? partialText(buf) : buf; if (t.trim()) onText(t); }
+  };
+}
+
+// shortcut: only Claude Code shows its answer live; the Codex and Antigravity command lines give out finished messages, the APIs would need streaming requests
 async function chatClaudeCli(model: string, req: ChatReq): Promise<ChatRes> {
   const tools = req.tools || [];
   // these are functions of the app, not tools of the CLI: a direct call ends in "No such tool available" and the coach gives up
   const system = req.system + (tools.length ? appFunctions(tools, 'nach Schema', ' (StructuredOutput)') : '');
-  const args = ['-p', '--output-format', 'json', '--model', model, '--tools', req.web ? 'WebSearch,WebFetch' : '', ...(req.web ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--system-prompt', system,
+  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, '--tools', req.web ? 'WebSearch,WebFetch' : '', ...(req.web ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--system-prompt', system,
     '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands'];
   if (tools.length) args.push('--json-schema', TOOL_SCHEMA);
-  const { out, err } = await runCli('Claude', toolPath('claude-cli'), () => args, cliInput(req), cliTimeout(req));
-  let j: any; try { j = JSON.parse(out); } catch { throw new LlmError((err.trim() || out.trim() || 'Keine Antwort von Claude').slice(0, 300)); }
+  const { out, err } = await runCli('Claude', toolPath('claude-cli'), () => args, cliInput(req), cliTimeout(req), {}, undefined, req.onText && claudeLive(!!tools.length, req.onText));
+  const j = out.split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }).filter(e => e.type === 'result').pop();
+  if (!j) throw new LlmError((err.trim() || out.trim() || 'Keine Antwort von Claude').slice(0, 300));
   if (j.is_error) throw cliError(String(j.result || j.subtype || 'Claude-Fehler'));
   if (!tools.length) return { content: [{ type: 'text', text: String(j.result || '') }], stop_reason: 'end_turn' };
   return cliAnswer(j.structured_output || (() => { try { return JSON.parse(j.result); } catch { return { text: String(j.result || '') }; } })());

@@ -8,7 +8,7 @@ import { rebuildKnowledge } from '@/lib/knowledge';
 import fs from 'fs';
 import E from '@/lib/engine';
 import { withUser } from '@/lib/user';
-import { keepAlive } from '@/lib/keepalive';
+import { keepAlive, liveAnswer } from '@/lib/keepalive';
 
 /** Last plain-text user message = retrieval query */
 function lastUserText(messages: Msg[]) {
@@ -22,8 +22,7 @@ function lastUserText(messages: Msg[]) {
   return '';
 }
 
-async function handlePOST(req: NextRequest) {
-  const body = await req.json();
+async function answer(body: any, onText?: (soFar: string) => void) {
   const mode: 'coach' | 'plan' | 'general' = ['coach', 'plan'].includes(body.mode) ? body.mode : 'general';
   const web = mode === 'coach' && !!body.web && webSupported(); // research in the chat; without web search the coach just answers without it
   const messages: Msg[] = body.messages || [];
@@ -37,7 +36,7 @@ async function handlePOST(req: NextRequest) {
       : renderPrompt(mode === 'plan' ? 'planner' : 'coach', rag.context);
   const sys = system + (body.json ? '\n\nDie Antwort wird maschinell als JSON geparst: gib genau einen JSON-Wert aus, ohne Text davor oder danach.' : '') + (body.lastRound ? '\n\nLetzte Runde: antworte jetzt ohne Tool-Aufrufe.' : '');
   try {
-    const res = await chat({ system: sys, messages, json: !!body.json, quick: body.tier === 'quick', tools: Array.isArray(body.tools) && !body.lastRound ? body.tools : undefined, maxTokens: body.json ? 16000 : 3000, web });
+    const res = await chat({ system: sys, messages, json: !!body.json, quick: body.tier === 'quick', tools: Array.isArray(body.tools) && !body.lastRound ? body.tools : undefined, maxTokens: body.json ? 16000 : 3000, web, onText });
     // local audit log: what context went to the model
     try {
       const f = dataPath('logs', `ki-${E.isoDate(new Date())}.jsonl`);
@@ -51,4 +50,7 @@ async function handlePOST(req: NextRequest) {
   }
 }
 
-export const POST = withUser((req: NextRequest) => keepAlive(handlePOST(req)));
+export const POST = withUser(async (req: NextRequest) => {
+  const body = await req.json();
+  return body.live ? liveAnswer(onText => answer(body, onText)) : keepAlive(answer(body));
+});

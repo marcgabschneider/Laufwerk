@@ -126,6 +126,14 @@ textarea{min-height:70px;resize:vertical}
 .wk-hero .eyebrow{color:color-mix(in srgb,var(--ground) 65%,transparent)}
 .wk-hero h2{font-size:2rem}
 .wk-hero .lanes{position:absolute;right:-10px;top:0;bottom:0;width:120px;background:repeating-linear-gradient(90deg,transparent 0 18px,color-mix(in srgb,var(--accent) 55%,transparent) 18px 20px);opacity:.35;pointer-events:none;mask-image:linear-gradient(90deg,transparent,#000)}
+.done-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:14px 18px}
+.done-stats>div{display:grid;gap:4px}
+.done-stats .v{font-family:var(--display);font-weight:600;font-size:1.9rem;line-height:1;white-space:nowrap}
+.done-stats small{font-size:.95rem;font-weight:500;margin-left:3px;opacity:.7}
+.track{display:block;width:100%;height:190px}
+.track path{fill:none;stroke:var(--accent);stroke-width:3;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.track circle{fill:var(--ground)}
+@media (min-width:620px){.with-track{grid-template-columns:minmax(0,1fr) minmax(170px,34%);column-gap:24px}.with-track>*{grid-column:1}.with-track>.track{grid-column:2;grid-row:1/span 5;height:100%;max-height:260px;align-self:center}}
 .wk-hero .btn{background:transparent;color:var(--ground);border-color:color-mix(in srgb,var(--ground) 35%,transparent)}
 .wk-hero .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .steps{display:grid;gap:6px;margin:0;padding:0;list-style:none}
@@ -278,7 +286,15 @@ button.ev.done:hover{filter:brightness(.96)}
 .msg.ai{justify-self:start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:4px}
 .msg.sys{justify-self:center;font-size:.8rem;color:var(--muted);background:transparent;padding:2px}
 .msg ul{margin:.3em 0;padding-left:1.2em}
-.msg p+p{margin-top:.5em}
+.msg.ai{max-width:100%}
+.msg>*+*{margin-top:.55em}
+.msg h4{font-family:var(--display);font-size:1.15rem;line-height:1.2;margin-bottom:0} .msg h4:first-child{margin-top:0}
+.msg ol{margin:.3em 0;padding-left:1.4em} .msg li+li{margin-top:.2em} .msg li.sub{margin-left:1em}
+.msg table{font-size:.86rem;width:auto;min-width:100%} .msg th,.msg td{padding:5px 8px;overflow-wrap:normal} .msg tr:last-child td{border-bottom:0}
+.msg code{font-family:var(--mono);font-size:.86em;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.msg pre{font-family:var(--mono);font-size:.84em;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:0;white-space:pre-wrap}
+.msg blockquote{margin:0;margin-top:.55em;padding-left:10px;border-left:3px solid var(--line-strong);color:var(--ink-2)}
+.msg hr{border:0;border-top:1px solid var(--line)}
 .composer{display:flex;gap:8px;align-items:flex-end;padding:10px 16px;border-top:1px solid var(--line)}
 .composer textarea{min-height:44px;max-height:160px}
 .sliders{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
@@ -296,6 +312,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .drop.over{border-color:var(--accent);background:var(--accent-soft)}
 .spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;display:inline-block}
 @keyframes sp{to{transform:rotate(360deg)}}
+@media (max-width:760px){input,select,textarea{font-size:16px!important}} /* smaller text makes iPhones zoom in while typing */
 @media (prefers-reduced-motion:reduce){.coach-fab:hover span,.coach-fab:focus-visible span{animation:none;transform:scale(1.1)}.spin{animation:none}}
 /* first start: covers the interface */
 .start{position:fixed;inset:0;z-index:50;overflow:auto;background:var(--ground);transition:opacity .45s}

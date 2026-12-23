@@ -7,7 +7,7 @@ import path from 'path';
 // fake `claude`: answers with its own arguments, so the test sees which tools were enabled
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lw-cli-'));
 process.env.CLAUDE_BIN = path.join(dir, 'claude.js'); // .js runs with node, also on Windows
-fs.writeFileSync(process.env.CLAUDE_BIN, 'process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({ result: JSON.stringify(process.argv.slice(2)) })));\n');
+fs.writeFileSync(process.env.CLAUDE_BIN, 'process.stdin.resume(); process.stdin.on("end", () => console.log(JSON.stringify({ type: "result", result: JSON.stringify(process.argv.slice(2)) })));\n');
 process.env.LAUFWERK_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lw-'));
 
 const req = (web: boolean) => ({ system: 's', messages: [{ role: 'user' as const, content: 'Plan suchen' }], maxTokens: 100, json: true, web });
@@ -25,6 +25,25 @@ test('claude-cli: web tools only when asked', async () => {
   const off = await args(false), on = await args(true);
   assert.equal(off[off.indexOf('--tools') + 1], '');
   assert.equal(on[on.indexOf('--tools') + 1], 'WebSearch,WebFetch');
+});
+
+test('claude-cli: the answer arrives while it is written, without thinking or searches', async () => {
+  const { chat, partialText } = await import('../lib/llm');
+  assert.equal(partialText('{"text": "Hallo \\"du\\"\\nZeile\\u00'), 'Hallo "du"\nZeile'); assert.equal(partialText('{"text":"a\\'), 'a');
+  assert.equal(partialText('{"tool_calls":[{"input":{"text":"intern'), '');
+  const ev = (e: any) => ({ type: 'stream_event', event: e }), start = (b: any) => ev({ type: 'content_block_start', content_block: b }), so = (t: string) => ev({ type: 'content_block_delta', delta: { partial_json: t } });
+  const lines = [start({ type: 'thinking' }), ev({ type: 'content_block_delta', delta: { thinking: 'geheim' } }), start({ type: 'tool_use', name: 'WebSearch' }), so('{"text":"suche'),
+    start({ type: 'tool_use', name: 'StructuredOutput' }), so('{"text":"Lauf '), so('locker"'), so(',"tool_calls":[]}'), { type: 'result', structured_output: { text: 'Lauf locker', tool_calls: [] } }];
+  const bin = process.env.CLAUDE_BIN; process.env.CLAUDE_BIN = path.join(dir, 'live.js');
+  fs.writeFileSync(process.env.CLAUDE_BIN, `process.stdin.resume(); process.stdin.on('end', () => console.log(${JSON.stringify(lines.map(l => JSON.stringify(l)).join('\n'))}));`);
+  env({ LLM_API_STYLE: 'claude-cli', LLM_MODEL: 'sonnet' }); const got: string[] = [];
+  const r: any = await chat({ ...req(true), json: false, tools: [{ name: 'x', description: 'x', input_schema: {} }], onText: t => got.push(t) });
+  process.env.CLAUDE_BIN = bin;
+  assert.deepEqual([...new Set(got)], ['Lauf ', 'Lauf locker']); assert.equal(r.content[0].text, 'Lauf locker');
+  const { liveAnswer } = await import('../lib/keepalive');
+  const out = async (f: any) => (await liveAnswer(f).text()).trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(await out(async (say: any) => { say('Ha'); say('Hallo'); say('Neu'); return Response.json({ a: 1 }); }), [{ d: 'Ha' }, { d: 'llo' }, { t: 'Neu' }, { res: { a: 1 } }]);
+  assert.deepEqual(await out(async () => Response.json({ error: 'x' }, { status: 429 })), [{ error: 'x', status: 429 }]);
 });
 
 test('codex-cli: no commands or files, functions through the answer, readable errors', async () => {

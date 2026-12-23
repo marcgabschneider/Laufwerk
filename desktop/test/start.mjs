@@ -19,16 +19,22 @@ let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () =>
   const done = s.lastIndexOf('### Tool-Ergebnis') > s.lastIndexOf('### Athlet'), q = s.slice(s.lastIndexOf('### Athlet'));
   const call = done ? null : /anlegen/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Lockerer Testlauf', dsl: 'RUN 50min 5:30-5:50', type: 'easy' }]
     : /ändern/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Schwellenlauf', dsl: 'WU 15min Z2; 20min 4:10-4:20; CD 10min Z1', type: 'quality' }] : /löschen/.test(q) ? ['remove_workout', { date: '${DAY}' }] : null;
-  console.log(JSON.stringify({ result: 'Antwort der KI', structured_output: { text: call ? '' : 'Antwort der KI', tool_calls: call ? [{ name: call[0], input: call[1] }] : [] } }));
+  const text = call ? '' : /tabelle/.test(q) ? '## Vergleich\\n\\n| Lauf | Pace |\\n|---|---|\\n| **locker** | 5:30 |\\n\\n1. eins\\n2. <img src=x>' : 'Antwort der KI', all = { text, tool_calls: call ? [{ name: call[0], input: call[1] }] : [] };
+  const end = () => console.log(JSON.stringify({ type: 'result', result: text, structured_output: all })), ev = event => console.log(JSON.stringify({ type: 'stream_event', event }));
+  if (!/tabelle/.test(q)) return end();
+  ev({ type: 'content_block_start', content_block: { type: 'tool_use', name: 'StructuredOutput' } }); const j = JSON.stringify(all);
+  ev({ type: 'content_block_delta', delta: { partial_json: j.slice(0, 30) } }); setTimeout(() => { ev({ type: 'content_block_delta', delta: { partial_json: j.slice(30) } }); end(); }, 3000);
 });`);
-// fake Intervals.icu: one run yesterday, the first answer is a server error
+// fake Intervals.icu: one run yesterday, one today with a track, the first answer is a server error
 let glitch = true, calendar = [];
 const icu = http.createServer(async (req, res) => {
   let b = ''; for await (const d of req) b += d;
   const send = (j, s = 200) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
   if (req.headers.authorization !== 'Basic ' + Buffer.from('API_KEY:testkey12345').toString('base64')) return send({ error: 'Unauthorized' }, 401);
   if (/activities/.test(req.url) && glitch) { glitch = false; return send({ error: 'down' }, 503); }
-  if (/activities/.test(req.url)) { const q = new URL(req.url, 'http://x').searchParams, d = iso(-1); return send(d >= q.get('oldest') && d <= q.get('newest') ? [{ id: 'i1', type: 'Run', start_date: d + 'T06:00:00Z', start_date_local: d + 'T07:00:00', name: 'Lauf aus Intervals', distance: 8000, moving_time: 2700, elapsed_time: 2700, average_heartrate: 145, max_heartrate: 160, source: 'GARMIN_CONNECT' }] : []); }
+  if (/activity.*streams/.test(req.url)) { const n = [...Array(200).keys()]; return send([{ type: 'time', data: n }, { type: 'distance', data: n.map(i => i * 45) }, { type: 'latlng', data: n.map(i => 53.5 + Math.sin(i / 32) * 0.01), data2: n.map(i => 10 + Math.cos(i / 32) * 0.02) }]); }
+  if (/activity/.test(req.url)) return send({ id: 'i2', type: 'Run', total_elevation_gain: 44, average_cadence: 86 });
+  if (/activities/.test(req.url)) { const q = new URL(req.url, 'http://x').searchParams; return send([[-1, 'Lauf aus Intervals', 8000], [0, 'Lauf von heute', 9000]].map(([o, name, distance], i) => [iso(o), name, distance, i]).filter(([d]) => d >= q.get('oldest') && d <= q.get('newest')).map(([d, name, distance, i]) => ({ id: 'i' + (i + 1), type: 'Run', start_date: d + 'T06:00:00Z', start_date_local: d + 'T07:00:00', name, distance, moving_time: 2700, elapsed_time: 2700, average_heartrate: 145, max_heartrate: 160, source: 'GARMIN_CONNECT' }))); }
   if (/wellness/.test(req.url)) return send([]);
   if (/bulk-delete/.test(req.url)) { calendar = []; return send({ eventsDeleted: 1 }); }
   if (req.method === 'POST') { calendar = JSON.parse(b); return send(calendar.map((e, i) => ({ ...e, id: i + 1 }))); }
@@ -41,7 +47,7 @@ let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : process.env.GITHU
 
 let running; // closed after a failure too, otherwise it disturbs the next run
 async function open() {
-  const args = [...(bin ? [] : [path.join(here, '..')]), `--remote-debugging-port=${PORT}`, `--user-data-dir=${home}`];
+  const args = [...(bin ? [] : [path.join(here, '..')]), `--remote-debugging-port=${PORT}`, `--user-data-dir=${home}`, '--disable-features=CalculateNativeWinOcclusion']; // clicks count even if another window covers this one
   const p = spawn(bin || createRequire(import.meta.url)('electron'), args, { stdio: 'inherit' }), gone = new Promise(r => p.on('exit', r)); running = p;
   let page; for (let i = 0; i < 120 && !page; i++) { await sleep(500); try { page = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(x => x.type === 'page' && x.url.startsWith('http://127.0.0.1')); } catch { /* not yet */ } }
   if (!page) { p.kill(); throw new Error('Fenster öffnet sich nicht\n' + fs.readFileSync(path.join(home, 'laufwerk.log'), 'utf8')); }
@@ -74,6 +80,12 @@ try {
   ok(await a.ev(`return document.querySelector('#q-name') === fieldKept && fieldKept.value === 'Alex'`), 'typing is not interrupted by the loading');
   await a.ev(`document.querySelector('[data-act=start-done]').click()`); await sleep(900); await shot(a, '4-uebergang');
   ok(await a.until(`document.querySelector('#start').hidden && !document.querySelector('.shell').inert && document.querySelector('#coach #c-input')`), 'transition to Laufwerk'); await shot(a, '5-laufwerk');
+  // today's run: its values and the way instead of the plan, and a talk about it
+  ok(await a.until(`document.querySelector('.wk-hero .track path')`) && await a.ev(`const t = document.querySelector('.wk-hero').innerText; return /Lauf von heute/.test(t) && /9,00/.test(t) && /5:00/.test(t) && /172/.test(t)`), 'start page shows the finished run'); await shot(a, '5-erledigt');
+  await a.ev(`document.querySelector('.wk-hero [data-act=open-act]').click()`); ok(await a.until(`document.querySelector('.act-sheet table')`), 'its details open'); await a.ev(`document.querySelector('[data-act=close-act-btn]').click()`);
+  await a.ev(`document.querySelector('.wk-hero [data-act=act-coach]').click()`); ok(await a.ev(`return /Lauf von heute.*9,00 km in 45:00, 5:00/.test(document.querySelector('.msg.user').textContent)`), 'the coach knows which run it is about');
+  await says(a, 'Bitte als tabelle'); ok(await a.until(`document.querySelector('#ai-live h4')`), 'the answer appears while it is written');
+  ok(await a.until(`!document.querySelector('#ai-live') && document.querySelector('.msg.ai td b')?.textContent === 'locker' && document.querySelectorAll('.msg.ai ol li').length === 2`) && await a.ev(`return !document.querySelector('.msg img') && !/[|#]/.test([...document.querySelectorAll('.msg.ai')].pop().innerText)`), 'tables and lists are formatted, HTML is not'); await shot(a, '5-chat');
   // the coach without a training plan
   await says(a, 'Bitte anlegen'); ok(await a.until(`${single}?.days?.some(d => d.date === '${DAY}' && d.title === 'Lockerer Testlauf')`), 'coach creates a workout without a plan');
   await a.until(`document.querySelector('[data-act=coach-send]')`); await a.ev(`document.querySelector('[data-tab=kalender]').click()`); ok(await a.until(`/Lockerer Testlauf/.test(document.querySelector('#main').innerText)`), 'calendar shows it'); await shot(a, '6-kalender');
@@ -81,6 +93,9 @@ try {
   await says(a, 'Bitte ändern'); ok(await a.until(`${single}?.days?.length === 1 && ${single}.days[0].title === 'Schwellenlauf'`), 'coach changes it');
   await a.until(`document.querySelector('[data-act=coach-send]')`); await says(a, 'Bitte löschen'); ok(await a.until(`!(${single}?.days || []).length`), 'coach deletes it');
   await a.until(`document.querySelector('[data-act=coach-send]')`); await a.ev(post('/api/quelle/plan', {})); ok(calendar.length === 0, 'and it disappears from Intervals.icu');
+  // midnight passes while the window is open
+  await a.ev(`document.querySelector('[data-tab=heute]').click(); document.activeElement.blur(); const D = Date; window.Date = class extends D { constructor(...x) { super(...(x.length ? x : [D.now() + 864e5])); } }; document.dispatchEvent(new Event('visibilitychange')); window.Date = D`);
+  ok(await a.ev(`return !/Lauf von heute/.test(document.querySelector('.wk-hero').innerText)`), 'the next day starts by itself');
   // new best time from an imported run: adjust the date and save
   await a.ev(`const f = new FormData(); f.append('files', new File(['Activity Type,Date,Favorite,Title,Distance,Calories,Time,Avg HR,Max HR\\nRunning,2026-09-20 07:00:12,false,"Lauf",10.05,800,00:41:10,148,165\\n'], 'lauf.csv')); await fetch('/api/import', { method: 'POST', body: f })`);
   await a.cdp('Page.reload'); await a.until(`document.querySelector('[data-act=pb-edit]')`);

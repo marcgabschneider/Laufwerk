@@ -9,22 +9,35 @@
     return me;
   });
 
+  // state of the documents this page shows: another device may change them meanwhile (see api/doc)
+  var SHARED = /\/(profile|plan|einheiten|checkins|chat)$/, known = {};
+  function learn(path, r) { if (SHARED.test(path)) known[path] = r.headers.get('x-stand'); }
   function docRef(path) {
     var url = '/api/doc?path=' + encodeURIComponent(path);
     return {
       path: path,
       get: function () {
-        return fetch(url).then(function (r) { if (!r.ok) throw { code: 'unavailable', message: 'HTTP ' + r.status }; return r.json(); })
+        return fetch(url).then(function (r) { if (!r.ok) throw { code: 'unavailable', message: 'HTTP ' + r.status }; if (!(path in known)) learn(path, r); return r.json(); }) // later reads are not shown by the page
           .then(function (j) { return { id: path.split('/').pop(), exists: !!j.exists, data: function () { return j.data; }, metadata: { fromCache: false, hasPendingWrites: false } }; });
       },
-      set: function (data) { return send('PUT', url, data); },
-      update: function (data) { return send('PATCH', url, data); },
-      delete: function () { return send('DELETE', url); }
+      set: function (data) { return send('PUT', path, data); },
+      update: function (data) { return send('PATCH', path, data); },
+      delete: function () { return send('DELETE', path); }
     };
   }
-  function send(method, url, body) {
-    return fetch(url, { method: method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-      .then(function (r) { if (!r.ok) throw { code: r.status === 400 ? 'invalid_argument' : 'unavailable', message: 'HTTP ' + r.status }; });
+  function send(method, path, body) {
+    var headers = { 'content-type': 'application/json' };
+    // the server creates an empty profile itself with the first runs: that is no other device
+    if (known[path] && !(known[path] === 'neu' && /\/profile$/.test(path))) headers['x-stand'] = known[path];
+    return fetch('/api/doc?path=' + encodeURIComponent(path), { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { if (!r.ok) throw { code: r.status === 400 ? 'invalid_argument' : r.status === 409 ? 'conflict' : 'unavailable', message: 'HTTP ' + r.status }; learn(path, r); });
+  }
+
+  /** true if another device has changed a document since this page read or wrote it */
+  function changed() {
+    return Promise.all(Object.keys(known).map(function (path) {
+      return fetch('/api/doc?path=' + encodeURIComponent(path), { headers: { 'x-stand': known[path] } }).then(function (r) { return r.ok && r.headers.get('x-stand') !== known[path]; });
+    })).then(function (l) { return l.indexOf(true) >= 0; });
   }
 
   function mergeTurns(msgs) {
@@ -46,6 +59,22 @@
     throw { code: 'invalid_json', message: 'no JSON in reply', text: text };
   }
 
+  /** answer that arrives while it is being written, see liveAnswer in keepalive.ts */
+  function readLive(r, onText) {
+    var reader = r.body.getReader(), dec = new TextDecoder(), rest = '', text = '', last = null;
+    function line(l) {
+      if (!l.trim()) return;
+      var j = JSON.parse(l);
+      if ('d' in j || 't' in j) { text = 't' in j ? j.t : text + j.d; onText(text); } else last = j.res || j;
+    }
+    return reader.read().then(function next(p) {
+      if (p.value) { rest += dec.decode(p.value, { stream: true }); var ls = rest.split('\n'); rest = ls.pop(); ls.forEach(line); }
+      if (!p.done) return reader.read().then(next);
+      if (!last) throw new Error('Verbindung unterbrochen');
+      return last;
+    });
+  }
+
   /** sample(): tool loop runs in the page, each round is one /api/ai call */
   function sample(input, opts) {
     opts = opts || {};
@@ -58,9 +87,9 @@
       if (opts.signal && opts.signal.aborted) return Promise.reject({ code: 'cancelled', message: 'aborted', text: all || undefined });
       return fetch('/api/ai', {
         method: 'POST', signal: opts.signal, headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode: opts.mode || 'general', messages: messages, tools: tools, tier: opts.modelTier || 'default', json: !!opts._json, web: !!opts.web, lastRound: n >= 5 })
+        body: JSON.stringify({ mode: opts.mode || 'general', messages: messages, tools: tools, tier: opts.modelTier || 'default', json: !!opts._json, web: !!opts.web, lastRound: n >= 5, live: !!opts.onText })
       }).then(function (r) {
-        return r.json().then(function (j) {
+        return (/ndjson/.test(r.headers.get('content-type')) ? readLive(r, function (t) { opts.onText({ text: (all ? all + '\n\n' : '') + t }); }) : r.json()).then(function (j) {
           if (!r.ok || j.error) throw { code: (j.status || r.status) === 429 ? 'rate_limited' : 'upstream_error', message: j.error || ('HTTP ' + r.status), text: all || undefined };
           return j;
         });
@@ -103,7 +132,7 @@
 
   var user = { id: function () { return mePromise.then(function (m) { return m.uid; }); } };
 
-  var db = { doc: docRef };
+  var db = { doc: docRef, changed: changed };
   var caps = { db: db, user: user, sample: sample, downloads: downloads };
   window.claude = {
     use: function (name) {

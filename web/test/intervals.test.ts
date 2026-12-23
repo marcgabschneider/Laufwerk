@@ -121,6 +121,10 @@ test('mapping and splits', () => {
   assert.deepEqual(splits.slice(0, 2).map(s => [s.km, s.duration, s.hr]), [[1, 250, 150], [2, 250, 150]]);
   assert.equal(splits[2].partial, true);
   assert.ok(series.length <= 700 && series[0].hr === 150);
+  // the way: 200 m east, 100 m north, only the shape leaves the server
+  const way = I.trackShape([...Array(20).fill(53.5), null, ...Array.from({ length: 20 }, (_, i) => 53.5 + i / 19 * 0.0009)], [...Array.from({ length: 20 }, (_, i) => 10 + i / 19 * 0.00302), null, ...Array(20).fill(10.00302)]);
+  assert.deepEqual([way[0], way[20], way[40]!.map(v => Math.round(v / 10))], [[0, 501], null, [100, 0]]);
+  assert.deepEqual(I.trackShape(Array(50).fill(53.5), Array(50).fill(10)), [], 'treadmill'); assert.deepEqual(I.trackShape(undefined, undefined), []);
   assert.ok(I.windows('2024-06-01', new Date('2026-12-07T10:00:00Z')).length === 3);
 });
 

@@ -4,7 +4,7 @@ const E = window.RunEngine;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const TODAY = E.isoDate(new Date());
+let TODAY = E.isoDate(new Date()); // moves on by itself, see newDay
 const DOW_LONG = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const fmtDate = (iso, opt) => E.parseDate(iso).toLocaleDateString('de-DE', opt || { weekday: 'short', day: '2-digit', month: '2-digit' });
 const fmtNum = (x, d = 0) => x == null || !isFinite(x) ? '–' : Number(x).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -34,10 +34,24 @@ async function runQueue(key) {
   const q = writeQueue[key];
   while (q.pending) {
     const fn = q.pending; q.pending = null;
-    q.running = fn().catch(e => { console.warn('save failed', key, e); setSync('Speichern fehlgeschlagen'); });
+    q.running = fn().catch(e => { if (e && e.code === 'conflict') return otherDevice(); console.warn('save failed', key, e); setSync('Speichern fehlgeschlagen'); });
     await q.running; q.running = null;
   }
   setSync('gespeichert');
+}
+// ------------------------------------------------------------ a second device (phone)
+let reloading = false;
+function loadAgain() { reloading = true; history.replaceState(null, '', '#' + S.tab); location.reload(); }
+function otherDevice() {
+  if (reloading) return; reloading = true;
+  alert('Laufwerk wurde inzwischen auf einem anderen Gerät geändert. Hier wird jetzt der neue Stand geladen. Deine letzte Änderung auf diesem Gerät bitte noch einmal machen.');
+  loadAgain();
+}
+/** back to this window: show what another device changed, unless something is being written here */
+async function catchUp() {
+  const idle = () => S.booted && !START && !reloading && !S.coachBusy && !S.aiBusy && !SHEET && !CK && !($('#c-input') || {}).value
+    && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName) && !Object.values(writeQueue).some(q => q.running || q.pending);
+  if (idle() && await CAP.db.changed().catch(() => false) && idle()) loadAgain();
 }
 // ------------------------------------------------------------ chats
 // Every coach conversation is kept (data/chat.json) and can be reopened and continued.
@@ -212,6 +226,35 @@ function stepsHtml(dsl, rp) {
     ? `<li><span class="zchip" style="background:var(--surface-2);color:var(--ink);border:1px solid var(--line)">${s.count}×</span><span class="stack" style="gap:4px">${s.steps.map(x => `<span class="row" style="gap:8px;flex-wrap:nowrap">${line(x)}</span>`).join('')}</span></li>`
     : `<li>${line(s)}</li>`).join('')}</ul>`;
 }
+/** Details of an activity from Intervals.icu, loaded once per start time */
+const DETAILS = {};
+const hasDetails = a => !!(a && a.start && (a.source === 'intervals' || a.source === 'garmin') && srv() && srv().connections.quelle); // older ones loaded from Garmin are found by their start time too
+function details(start) {
+  const d = DETAILS[start] || (DETAILS[start] = { data: null, load: api('/api/quelle/aktivitaet?start=' + encodeURIComponent(start)).then(j => (d.data = j)) });
+  d.load.catch(() => { delete DETAILS[start]; }); // the next look tries again
+  return d;
+}
+/** The way as a line, without a map */
+function trackSvg(pts) {
+  const P = (pts || []).filter(Boolean); if (!P.length) return '';
+  const w = Math.max(...P.map(p => p[0])), h = Math.max(...P.map(p => p[1]));
+  let pen = false; const d = pts.map(p => { if (!p) { pen = false; return ''; } const c = (pen ? 'L' : 'M') + p[0] + ' ' + p[1]; pen = true; return c; }).join('');
+  return `<svg class="track" viewBox="-40 -40 ${w + 80} ${h + 80}" role="img" aria-label="Gelaufene Strecke"><path d="${d}"/><circle cx="${P[0][0]}" cy="${P[0][1]}" r="22"/></svg>`;
+}
+/** Today's run instead of today's plan */
+function doneHero(runs, planned) {
+  const a = runs.reduce((x, y) => y.distance > x.distance ? y : x), d = hasDetails(a) ? details(a.start) : null, s = (d && d.data && d.data.summary) || {};
+  if (d && !d.data && !d.shown) { d.shown = true; d.load.then(() => { if (S.tab === 'heute' && !typing()) render(); }, () => {}); }
+  const kv = (k, v, u = '') => v ? `<div><span class="eyebrow">${k}</span><span class="v num">${v}${u ? `<small>${u}</small>` : ''}</span></div>` : '';
+  const title = planned ? planned.day.title : a.name || 'Lauf', track = d && d.data ? trackSvg(d.data.track) : '';
+  return `<div class="wk-hero done ${track ? 'with-track' : ''}">
+      <div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</div>
+      <div class="row"><h2>${esc(title)}</h2><span class="pill good">erledigt</span></div>
+      <div class="done-stats">${kv('Distanz', a.distance ? fmtNum(a.distance / 1000, 2) : '', 'km')}${kv('Zeit', a.duration ? E.fmtTime(a.duration) : '')}${kv('Ø Pace', a.distance && a.duration ? E.fmtPace(a.duration / (a.distance / 1000)) : '', '/km')}${kv('Ø Puls', a.hr ? Math.round(a.hr) : '', 'bpm')}${kv('Ø Kadenz', s.avg_cadence ? Math.round(s.avg_cadence) : '', 'spm')}${kv('Anstieg', s.total_ascent_m ? Math.round(s.total_ascent_m) : '', 'm')}</div>
+      ${track}
+      ${runs.length > 1 ? `<p class="small" style="opacity:.8">Heute ${runs.length} Läufe, zusammen ${fmtNum(runs.reduce((n, x) => n + x.distance, 0) / 1000, 1)} km. Hier steht der längste.</p>` : ''}
+      <div class="row"><button class="btn primary" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}">Workout anzeigen</button><button class="btn" data-act="act-coach" data-start="${esc(a.start || '')}" data-date="${a.date}" ${CAP.sample ? '' : 'disabled'}>Mit Coach besprechen</button></div></div>`;
+}
 function doneFor(date) {
   return S.activities.filter(a => a.date === date && a.sport === 'run');
 }
@@ -240,12 +283,13 @@ function viewHeute() {
   const rd = ckToday ? E.readiness(ckToday, m, S.profile.restHR) : null;
   const done = doneFor(TODAY);
   let hero;
-  if (planToday) {
+  if (done.length) hero = doneHero(done, planToday);
+  else if (planToday) {
     const d = planToday.day;
     hero = `<div class="wk-hero"><span class="lanes"></span>
       <div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))} · ${esc(weekName(planToday.week))}</div>
       <h2>${esc(d.title)}</h2>
-      <div class="row small" style="gap:14px"><span class="mono">≈ ${fmtNum(d.estKm, 1)} km</span><span class="mono">≈ ${d.estMin} min</span>${done.length ? `<span class="pill good">erledigt: ${fmtNum(done.reduce((s, a) => s + a.distance, 0) / 1000, 1)} km</span>` : ''}</div>
+      <div class="row small" style="gap:14px"><span class="mono">≈ ${fmtNum(d.estKm, 1)} km</span><span class="mono">≈ ${d.estMin} min</span></div>
       ${stepsHtml(d.dsl, rpPace())}
       ${d.notes ? `<p class="small" style="opacity:.8">${esc(d.notes)}</p>` : ''}
       <div class="row"><button class="btn primary" data-act="open-day" data-date="${d.date}">Details &amp; Export</button><button class="btn" data-act="coach-open">Mit Coach anpassen</button></div></div>`;
@@ -477,13 +521,11 @@ let ACT = null; // { start, date, data, err, loading }
 function actHost() { let el = $('#act-overlay'); if (!el) { el = document.createElement('div'); el.id = 'act-overlay'; document.body.appendChild(el); } return el; }
 async function openAct(start, date) {
   const a = S.activities.find(x => x.start === start) || null;
-  // auch ältere, direkt von Garmin geladene Aktivitäten findet Intervals.icu über die Startzeit
-  ACT = { start, date, act: a, data: null, err: null, loading: !!(a && (a.source === 'intervals' || a.source === 'garmin') && srv() && srv().connections.quelle) };
+  ACT = { start, date, act: a, data: null, err: null, loading: hasDetails(a) };
   renderAct();
   if (!ACT.loading) return;
   try {
-    const r = await fetch('/api/quelle/aktivitaet?start=' + encodeURIComponent(start)); const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'Details nicht verfügbar');
+    const j = await details(start).load;
     if (ACT && ACT.start === start) { ACT.data = j; ACT.loading = false; renderAct(); }
   } catch (e) { if (ACT && ACT.start === start) { ACT.err = e.message; ACT.loading = false; renderAct(); } }
 }
@@ -886,23 +928,38 @@ function renderCheckin() {
 }
 function saveCheckin() {
   const c = Object.assign({}, CK, { rhr: CK.rhr ? Number(CK.rhr) : null });
-  S.checkins = S.checkins.filter(x => x.date !== TODAY).concat([c]);
+  S.checkins = S.checkins.filter(x => x.date !== c.date).concat([c]);
   CK = null; renderCheckin(); save('checkins');
   return c;
 }
 
 // ------------------------------------------------------------ view: Coach
+/** Markdown of the coach as HTML: headings, lists, tables, quotes, code, bold, italic, links. Everything is escaped first */
 function mdLite(t) {
-  const lines = esc(t).split(/\n/);
-  let html = '', inList = false;
-  lines.forEach(l => {
-    const li = /^\s*[-*•]\s+(.*)/.exec(l);
-    if (li) { if (!inList) { html += '<ul>'; inList = true; } html += `<li>${li[1]}</li>`; return; }
-    if (inList) { html += '</ul>'; inList = false; }
-    if (l.trim()) html += `<p>${l}</p>`;
-  });
-  if (inList) html += '</ul>';
-  return html.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  const inline = x => x.split(/(`[^`]+`)/).map((p, i) => i % 2 ? `<code>${p.slice(1, -1)}</code>` : p
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^\w*])\*(?![\s*])([^*]+?)\*(?![\w*])/g, '$1<i>$2</i>')).join('');
+  const lines = esc(t).split('\n'), out = [];
+  const take = re => { const r = []; while (lines.length && re.test(lines[0])) r.push(lines.shift()); return r; };
+  const LIST = /^\s*(?:[-*•]|\d+[.)])\s+/, SEP = /^[\s|:-]+$/;
+  while (lines.length) {
+    const l = lines[0], h = /^\s*#{1,6}\s+(.*)/.exec(l);
+    if (/^\s*```/.test(l)) { lines.shift(); const code = take(/^(?!\s*```)/); lines.shift(); out.push(`<pre>${code.join('\n')}</pre>`); }
+    else if (/^\s*\|/.test(l)) {
+      const rows = take(/^\s*\|/), cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
+      const body = rows.slice(1).filter(r => !SEP.test(r));
+      out.push(`<div class="tbl-wrap"><table><thead><tr>${cells(rows[0]).map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+    }
+    else if (h) { lines.shift(); out.push(`<h4>${inline(h[1])}</h4>`); }
+    else if (/^\s*([-*_])\s*(?:\1\s*){2,}$/.test(l)) { lines.shift(); out.push('<hr>'); }
+    else if (LIST.test(l)) {
+      const num = /^\s*(\d+)[.)]/.exec(l), items = take(num ? /^\s*\d+[.)]\s+|^\s{2,}\S/ : /^\s*[-*•]\s+|^\s{2,}\S/);
+      out.push(`<${num ? `ol start="${num[1]}"` : 'ul'}>${items.map(x => `<li${/^\s{2,}/.test(x) ? ' class="sub"' : ''}>${inline(x.replace(LIST, ''))}</li>`).join('')}</${num ? 'ol' : 'ul'}>`);
+    }
+    else if (/^\s*&gt;/.test(l)) out.push(`<blockquote>${take(/^\s*&gt;/).map(x => inline(x.replace(/^\s*&gt;\s?/, ''))).join('<br>')}</blockquote>`);
+    else { lines.shift(); if (l.trim()) out.push(`<p>${inline(l)}</p>`); }
+  }
+  return out.join('');
 }
 function viewCoach() {
   if (!curChat()) openChat(null);
@@ -954,6 +1011,21 @@ function renderCoachSize() {
 }
 
 let coachCtl = null;
+/** Talk about a finished run: the first two messages come from the app, so the coach knows which one (it loads splits with activity_details) */
+function startActTalk(start, date) {
+  const a = S.activities.find(x => start ? x.start === start : x.date === date && x.sport === 'run'); if (!a) return;
+  if (S.coachBusy) { openCoach(); toast('Der Coach antwortet gerade noch.'); return; }
+  const p = plannedOn(a.date), km = a.distance / 1000;
+  const content = `Lass uns über meinen Lauf vom ${fmtDate(a.date, { day: '2-digit', month: '2-digit', year: 'numeric' })} sprechen${a.name ? ` („${a.name}“)` : ''}: ${fmtNum(km, 2)} km in ${E.fmtTime(a.duration)}${km ? `, ${E.fmtPace(a.duration / km)}/km` : ''}${a.hr ? `, Ø Puls ${Math.round(a.hr)}` : ''}.${p ? ` Geplant war „${p.day.title}“.` : ''}`;
+  const old = S.chats.find(c => c.items[0] && c.items[0].content === content);
+  openChat(old ? old.id : null);
+  if (!old) {
+    const c = curChat(), t = Date.now();
+    c.items.push({ role: 'user', content, t }, { role: 'assistant', content: 'Gern. Wie hat er sich angefühlt, und was möchtest du dazu wissen?', t });
+    c.updated = t; c.title = chatTitle(c); save('chat');
+  }
+  coachInput('');
+}
 /** Weekly review: the first question comes from the app, the coach evaluates after the answer (see "Wochenrückblick" in coach.md) */
 function startWeekReview() {
   const mon = E.addDays(E.mondayOf(TODAY), E.dowMon(TODAY) >= 5 ? 0 : -7); // on weekends the current week, otherwise the last one
@@ -1032,7 +1104,7 @@ async function coachSend(text) {
   while (history.length && history[0].role !== 'user') history.shift();
   let snapshot = null;
   const mark = () => { if (!snapshot) snapshot = JSON.stringify({ plan: S.plan, single: S.single }); };
-  const opts = { mode: 'coach', web: true, signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'); if (el) { el.innerHTML = mdLite(t); scrollChat(); } } };
+  const opts = { mode: 'coach', web: true, signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'), m = $('#msgs'); if (el) { const end = m.scrollHeight - m.scrollTop - m.clientHeight < 60; el.innerHTML = mdLite(t); if (end) scrollChat(); } } }; // reading further up is not interrupted
   const tools = CAP.tools ? [REVIEW_TOOL].concat(coachTools(mark), srv()?.connections?.quelle ? intervalsTools() : []) : [];
   if (tools.length) opts.tools = tools;
   try {
@@ -1318,7 +1390,18 @@ async function autoLoad() {
   } catch (e) { toast('Intervals.icu: ' + e.message); }
   finally { GM.busy = false; gmButtons(); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) autoLoad(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { newDay(); catchUp(); autoLoad(); } });
+const typing = () => { const e = document.activeElement; return !!e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && !!e.closest('#main'); };
+/** Midnight passed while Laufwerk is open: every view shows the new day. Waits while something is being filled in */
+function newDay() {
+  const now = E.isoDate(new Date()), old = TODAY;
+  if (now === old || !S.booted || START || CK || SHEET || typing()) return;
+  TODAY = now;
+  if (CAL.month === old.slice(0, 7)) CAL.month = now.slice(0, 7);
+  [[W, 'start'], [EF, 'date'], [HI, 'date']].forEach(([o, k]) => { if (o[k] === old) o[k] = now; });
+  derive(); annotate(); render(); autoLoad();
+}
+setInterval(newDay, 20000);
 window.addEventListener('focus', autoLoad);
 /** Ein Klick: neue Aktivitäten holen, dann geplante Einheiten (14 Tage) als Workouts an Intervals.icu senden, von dort gehen sie an die Uhr */
 async function gmSync() {
@@ -1424,6 +1507,7 @@ document.addEventListener('click', e => {
     case 'del-day-yes': try { removeWorkout(SHEET.date); SHEET = null; renderSheet(); save('plan'); render(); toast('Einheit entfernt'); } catch (err) { toast(err.message); } break;
     case 'coach-send': { const i = $('#c-input'); const v = i.value; i.value = ''; coachSend(v); break; }
     case 'week-review': startWeekReview(); break;
+    case 'act-coach': startActTalk(el.dataset.start, el.dataset.date); break;
     case 'coach-workout': openChat(null); coachInput('Leg mir eine einzelne Einheit an: '); break;
     case 'day-coach': {
       const { day } = plannedOn(SHEET.date);

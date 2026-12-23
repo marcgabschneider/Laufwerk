@@ -56,4 +56,23 @@ test('proxy: only the page on this computer', async () => {
   assert.equal(r('127.0.0.1', { 'sec-fetch-site': 'cross-site' }), 403);
   assert.equal(r('127.0.0.1:3000', { origin: 'https://evil.example' }), 403);
   assert.equal(r('127.0.0.1:3000', { origin: 'null' }), 403);
+  // phone over Tailscale: only the own computer name together with the own account
+  const pc = 'pc.netz.ts.net', me = { 'tailscale-user-login': 'ich@example.de' };
+  assert.equal(r(pc, me), 403, 'off by default');
+  process.env.LAUFWERK_HANDY = pc + ' ich@example.de';
+  assert.equal(r(pc, { ...me, origin: 'https://' + pc, 'sec-fetch-site': 'same-origin' }), 200);
+  for (const [h, more] of [[pc, {}], [pc, { 'tailscale-user-login': 'fremd@example.de' }], ['pc2.netz.ts.net', me], [pc, { ...me, origin: 'https://evil.example' }], [pc, { ...me, 'sec-fetch-site': 'cross-site' }]] as any) assert.equal(r(h, more), 403);
+  assert.equal(r('localhost:3000'), 200);
+  delete process.env.LAUFWERK_HANDY;
+});
+
+test('two devices: an outdated page cannot overwrite the other one', async () => {
+  const url = '/api/doc?path=data/users/local/checkins', item = (sleep: number) => JSON.stringify({ items: [{ date: '2026-09-21', sleep }] });
+  const put = (body: string, stand: string) => docPUT(req(url, { method: 'PUT', body, headers: { 'x-stand': stand } }));
+  const pc = (await docGET(req(url))).headers.get('x-stand')!; assert.equal(pc, 'neu');
+  const first = await put(item(7), pc), phone = first.headers.get('x-stand')!; assert.equal(first.status, 200);
+  assert.equal((await docGET(req(url, { headers: { 'x-stand': phone } }))).status, 204, 'nothing new');
+  assert.equal((await put(item(3), phone)).status, 200);
+  assert.equal((await put(item(9), phone)).status, 409);
+  assert.equal((await (await docGET(req(url))).json()).data.items[0].sleep, 3);
 });

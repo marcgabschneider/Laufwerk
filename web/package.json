@@ -8,6 +8,7 @@
     "dev": "npm run ui && next dev -H 127.0.0.1 -p 3000",
     "build": "npm run ui && next build",
     "start": "next start -H 127.0.0.1 -p 3000",
+    "handy": "npm run build && node scripts/handy.mjs",
     "test": "npm run ui --silent && node --test ../engine/test/*.test.mjs && tsx --test test/*.test.ts"
   },
   "dependencies": {
