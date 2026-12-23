@@ -27,7 +27,7 @@ const FIRST_SYNC_FROM = '2010-01-01';
 export class IntervalsError extends Error { constructor(msg: string, public status = 400) { super(msg); } }
 
 type Cred = { athleteId: string; key: string; athlete?: string; name?: string; connectedAt?: string };
-type State = { sender?: string; lastSync?: string; lastUpload?: string; uploaded?: Record<string, { hash: string }> };
+type State = { sender?: string; lastSync?: string; lastUpload?: string; pace?: boolean; uploaded?: Record<string, { hash: string }> };
 const cred = (): Cred | null => { const c = readJson<Cred>(CRED); return c && c.key ? c : null; };
 const state = (): State => readJson<State>(STATE, {}) || {};
 const saveState = (s: State) => writeJson(STATE, s);
@@ -132,6 +132,19 @@ export function windows(from: string, today = new Date()): { oldest: string; new
   return out;
 }
 
+// Our own threshold pace is marked by its last digits. Every Laufwerk of this athlete, on any device, has to recognise it:
+// read back as a measured value it would freeze the zones.
+const MARK = 0.004242;
+const markPace = (v: number) => Math.floor(v * 100) / 100 + MARK;
+const ownPace = (v: number) => Math.abs(v - markPace(v)) < 1e-5;
+
+/** Intervals.icu passes pace targets on to the watch only if the athlete has a threshold pace. Fills it in if there is none, never changes one. */
+async function ensureThresholdPace(c: Cred, zones: any) {
+  const run = ((await icu(c, 'GET', '/athlete/{id}'))?.sportSettings || []).find((s: any) => (s.types || []).includes('Run'));
+  if (!run) throw new IntervalsError('keine Lauf-Einstellungen in Intervals.icu gefunden');
+  if (!run.threshold_pace) await icu(c, 'PUT', `/athlete/{id}/sport-settings/${encodeURIComponent(run.id)}?recalcHrZones=false`, { threshold_pace: markPace(zones.anchors.lt2) });
+}
+
 /** Leistungswerte aus Athletendaten und Wellness; fehlende Werte schätzt Laufwerk selbst */
 export async function fetchMetrics(c: Cred) {
   const a = await icu(c, 'GET', '/athlete/{id}');
@@ -139,7 +152,7 @@ export async function fetchMetrics(c: Cred) {
   const m: any = { source: 'intervals', fetchedAt: new Date().toISOString() };
   if (run.lthr) m.ltHr = run.lthr;
   // threshold_pace in m/s; Werte außerhalb 2–7 m/s wären keine Laufschwelle
-  if (run.threshold_pace > 2 && run.threshold_pace < 7) m.ltSpeed = run.threshold_pace;
+  if (run.threshold_pace > 2 && run.threshold_pace < 7 && !ownPace(run.threshold_pace)) m.ltSpeed = run.threshold_pace;
   if (run.max_hr) m.maxHr = run.max_hr;
   const today = new Date();
   const well = await icu(c, 'GET', `/athlete/{id}/wellness?oldest=${ymd(new Date(+today - 90 * 86400_000))}&newest=${ymd(today)}`);
@@ -215,6 +228,53 @@ export function splitsAndSeries(st: Record<string, any[]>, cadFactor = 1) {
   return { splits, series };
 }
 
+/**
+ * What was really run of a structured workout: finds its fast steps in the recording and returns them, and the parts between, as laps.
+ * The laps of the watch are no use for that: Garmin ends one after every km, so 2 km become two reps.
+ * Looks for the stretches, in the order of the steps and with their length, that are furthest ahead of the average pace; steps not run stay out.
+ * doc = steps as Intervals.icu read them; [] for steady runs, for steps without pace and when nothing fits.
+ */
+export function workoutLaps(st: Record<string, any[]>, doc: any, cadFactor = 1): { laps: any[]; planned: number; found: number } {
+  const none = { laps: [], planned: 0, found: 0 };
+  const flat = (l: any): any[] => (Array.isArray(l) ? l : []).flatMap(s => s?.reps ? Array(Math.min(100, s.reps)).fill(flat(s.steps)).flat() : [s]);
+  const mid = (s: any) => s?.pace?.units === 'secs/km' && s.pace.start && s.pace.end ? (s.pace.start + s.pace.end) / 2 : NaN;
+  const steps = flat(doc?.steps), mids = steps.map(mid).filter(isFinite), lo = Math.min(...mids), hi = Math.max(...mids);
+  const n = st.time?.length || 0; if (!(hi - lo >= 25) || n < 2 || !st.distance) return none;
+  const fast = steps.filter(s => mid(s) < (lo + hi) / 2 && (s.distance || s.duration)); // timed steps have no distance
+  // moving time (gaps over 10 s are pauses, as in splitsAndSeries) and distance at every point
+  const m = [0], d = [Number(st.distance[0]) || 0];
+  for (let i = 1; i < n; i++) { const g = st.time[i] - st.time[i - 1]; m.push(m[i - 1] + (g > 0 && g <= 10 ? g : 0)); d.push(Math.max(d[i - 1], Number(st.distance[i]) || 0)); }
+  const v = (d[n - 1] - d[0]) / (m[n - 1] || 1);
+  let best = new Float64Array(n); const from: Int32Array[] = []; // per step and end point: start of its stretch, -1 = ends earlier, -2 = not run
+  for (const s of fast) {
+    const by = s.distance ? d : m, need = s.distance || s.duration, cur = new Float64Array(n), f = new Int32Array(n);
+    for (let i = 0, a = 0; i < n; i++) {
+      cur[i] = best[i]; f[i] = -2;
+      if (i && cur[i - 1] > cur[i]) { cur[i] = cur[i - 1]; f[i] = -1; }
+      while (a < i && by[i] - by[a + 1] >= need) a++;
+      const gain = by[i] - by[a] >= need ? best[a] + d[i] - d[a] - v * (m[i] - m[a]) : -1;
+      if (gain > cur[i]) { cur[i] = gain; f[i] = a; }
+    }
+    best = cur; from.push(f);
+  }
+  const runs: { a: number; b: number; step: any }[] = [];
+  for (let k = fast.length - 1, i = n - 1; k >= 0;) {
+    const a = from[k][i];
+    if (a === -1) i--; else { if (a >= 0) { if ((m[i] - m[a]) / (d[i] - d[a]) * 1000 < (lo + hi) / 2) runs.unshift({ a, b: i, step: fast[k] }); i = a; } k--; } // jogging is no rep
+  }
+  if (!runs.length) return none;
+  const laps: any[] = [];
+  const add = (a: number, b: number, intensity: string, step?: any) => {
+    const vals = (k: string) => (st[k] || []).slice(a, b + 1).filter(Boolean), avg = (k: string, f = 1) => { const x = vals(k); return x.length ? Math.round(x.reduce((p, c) => p + c, 0) / x.length * f) : null; };
+    const duration = m[b] - m[a], distance = Math.round(d[b] - d[a]); if (duration < 10) return;
+    laps.push({ index: laps.length, duration, distance, speed: distance / duration, hr: avg('heartrate'), maxHr: vals('heartrate').reduce((p, c) => Math.max(p, c), 0) || null, cadence: avg('cadence', cadFactor), power: avg('watts'), intensity, ...(step ? { target: `${paceStr(step.pace.start)}–${paceStr(step.pace.end)}` } : {}) });
+  };
+  let at = 0;
+  for (const r of runs) { add(at, r.a, at ? 'recovery' : 'warmup'); add(r.a, r.b, 'active', r.step); at = r.b; }
+  add(at, n - 1, 'cooldown');
+  return { laps, planned: fast.length, found: runs.length };
+}
+
 /** Strecke als Linie: pts = [x, y] von 0 bis 1000, null = Lücke; leer ohne GPS (Laufband).
  *  map = Lage auf der Weltkarte (Web-Mercator, 0 bis 1): Ecke x, y und Länge k einer Einheit von pts */
 export function trackShape(lat: any[] = [], lng: any[] = []): { pts: ([number, number] | null)[]; map?: { x: number; y: number; k: number } } {
@@ -246,7 +306,10 @@ export async function intervalsActivityDetail(startIso: string) {
   const gps = (Array.isArray(streams) ? streams : []).find((s: any) => s?.type === 'latlng'); // data = Breite, data2 = Länge
   if (!a?.device_watts) delete st.watts; // ohne Leistungsmesser ist „watts“ nur eine Schätzung von Intervals.icu
   const { splits, series } = splitsAndSeries(st, cadFactor);
-  const laps = (a?.icu_intervals || []).map((l: any, i: number) => ({
+  // the workout Intervals.icu has linked with this run
+  const event = a?.paired_event_id ? await icu(c, 'GET', `/athlete/{id}/events/${encodeURIComponent(a.paired_event_id)}`).catch(() => null) : null;
+  const done = workoutLaps(st, event?.workout_doc, cadFactor);
+  const laps = done.found ? done.laps : (a?.icu_intervals || []).map((l: any, i: number) => ({
     index: i, duration: l.moving_time, distance: l.distance, speed: l.average_speed, maxSpeed: l.max_speed, hr: l.average_heartrate, maxHr: l.max_heartrate,
     cadence: l.average_cadence ? l.average_cadence * cadFactor : null, power: l.average_watts, ascent: l.total_elevation_gain, descent: null, intensity: LAP_KIND[l.type] || String(l.type || '').toLowerCase()
   }));
@@ -258,7 +321,8 @@ export async function intervalsActivityDetail(startIso: string) {
     total_calories: a?.calories, avg_temperature_c: a?.average_temp, num_laps: a?.icu_lap_count, device_product: a?.device_name,
     garmin_activity_id: a?.source === 'GARMIN_CONNECT' ? a?.external_id : undefined, intervals_id: a?.id
   };
-  return { ok: true, summary, laps, lapsLabel: 'Intervalle', splits, series, track: trackShape(gps?.data, gps?.data2) };
+  const workout = event ? { name: event.name, description: event.description, ...(done.found ? { fastStepsPlanned: done.planned, fastStepsRun: done.found } : {}) } : undefined;
+  return { ok: true, summary, workout, laps, lapsLabel: done.found ? 'Intervalle laut Workout' : 'Runden', splits, series, track: trackShape(gps?.data, gps?.data2) };
 }
 
 // ---------------------------------------------------------------- Plan -> Workouts
@@ -304,6 +368,9 @@ function planDaysAhead() {
   return { planDoc, today, until, days };
 }
 
+/** Days already sent that may still be deleted. Not today's after the run: Intervals.icu has linked the workout with it (see workoutLaps) */
+const sentAhead = (today: string) => { const ran = loadActivities().some(a => a.date === today && a.sport === 'run'); return Object.keys(state().uploaded || {}).filter(d => ran ? d > today : d >= today); };
+
 /** Was ein Senden anlegen, ersetzen oder entfernen würde, ohne Intervals.icu anzufassen */
 export function intervalsUploadPreview() {
   const { planDoc, today, until, days } = planDaysAhead(); // nichts geplant: gesendete werden entfernt
@@ -322,13 +389,23 @@ export function intervalsUploadPreview() {
   }
   const wanted = new Set(days.map(d => d.date));
   // Laufwerk-Workouts für Tage, die nicht mehr im Plan stehen (geänderte Tage ersetzt das Upsert)
-  const remove = Object.keys(prev).filter(date => date >= today && !wanted.has(date)).map(date => ({ date }));
-  return { today, until, days: create.map(c => ({ date: c.date, title: c.title })), create: create.length, unchanged, remove: remove.length, errors, _create: create, _remove: remove };
+  const remove = sentAhead(today).filter(date => !wanted.has(date)).map(date => ({ date }));
+  return { today, until, days: create.map(c => ({ date: c.date, title: c.title })), create: create.length, unchanged, remove: remove.length, errors, _zones: zones, _create: create, _remove: remove };
 }
 
 export async function intervalsUpload() {
   const c = need();
-  const p = intervalsUploadPreview();
+  let p = intervalsUploadPreview(), paceError: string | null = null;
+  if (!state().pace && p._zones) { // once: what was sent before has no paces on the watch and has to be created anew, an update does not reach Garmin
+    try {
+      await ensureThresholdPace(c, p._zones);
+      const sent = sentAhead(p.today);
+      if (sent.length) await icu(c, 'PUT', '/athlete/{id}/events/bulk-delete', sent.map(d => ({ external_id: externalId(d) })));
+      saveState({ ...state(), pace: true, uploaded: {} });
+      p = intervalsUploadPreview();
+    } catch (e: any) { paceError = `Pace-Ziele kommen nicht auf die Uhr: ${e.message}`; }
+  }
+  if (paceError) p.errors.push({ date: p.today, error: paceError });
   if (!p._create.length && !p._remove.length) return { created: 0, deleted: 0, unchanged: p.unchanged, errors: p.errors };
   const s = state(); const up = { ...(s.uploaded || {}) };
   const errors = [...p.errors];

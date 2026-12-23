@@ -27,7 +27,7 @@ test('knowledge + retrieval pins core docs and finds older weeks', async () => {
   const r = await retrieve('Wie lief der Marathon? Wade zieht', 'coach');
   assert.ok(r.sources.includes('Leistung.md') && r.sources.includes('Belastung.md'));
   assert.match(r.context, /Wade zieht/);
-  assert.match(r.context, /LT2 \(anaerobe Schwelle\)/);
+  assert.match(r.context, /Schwellenpace \(LT2\)/);
   assert.match(r.context, /Trainings der letzten 7 Tage/);
   assert.ok(r.sources.some(s => s.startsWith('Training/Wochen/') || s.startsWith('Wettkämpfe/')), 'race week retrieved');
   assert.equal(r.retrieval, 'bm25');

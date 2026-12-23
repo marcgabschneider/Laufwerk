@@ -46,7 +46,7 @@ test('generated notes: weeks, Belastung, Leistung, Historie, races', () => S.run
   // 3.2 Leistung text matches the app
   const lei = readNote(S.vaultPath('Leistung.md'))!;
   assert.equal(lei.data.vo2max, 54);
-  assert.match(lei.body, new RegExp(`LT2 \\(anaerobe Schwelle\\): ${E.fmtPace(st.zones.anchors.lt2Pace)}/km`));
+  assert.match(lei.body, new RegExp(`Schwellenpace \\(LT2\\): ${E.fmtPace(st.zones.anchors.lt2Pace)}/km`));
   assert.match(lei.body, /## Trainingszonen[\s\S]*## Wettkampfprognosen[\s\S]*## VO₂max-Verlauf/);
 
   // 3.3 Historie: yearly/monthly sums, every race has a linked note

@@ -355,7 +355,7 @@ function viewHeute() {
   const weekCard = `<div class="card"><div class="card-h"><h3>Wochenumfang</h3><span class="small muted">km · 16 Wochen</span></div>${barChart('bar-wk', wkRows, { h: 170, label: 'Wochenkilometer' })}</div>`;
   const perfCard = D.perf ? `<div class="card"><div class="card-h"><h3>Leistung &amp; Prognosen</h3></div>
       <div class="metrics" style="margin-bottom:12px">
-        <div class="metric"><span class="eyebrow">Kritische Geschw.</span><span class="v num" style="font-size:1.6rem">${E.fmtPace(1000 / D.perf.cs)}<small>/km</small></span><span class="d">Tempo, das du etwa 30–40 min halten kannst – die Grenze zwischen „hart, aber stabil“ und „Ermüdung baut sich auf“.</span></div>
+        <div class="metric"><span class="eyebrow">Schwellenpace</span><span class="v num" id="threshold" style="font-size:1.6rem">${E.fmtPace(D.zones.anchors.lt2Pace)}<small>/km</small></span><span class="d">Tempo, das du etwa eine Stunde halten kannst.</span></div>
                 <div class="metric">${D.vo2Source === 'garmin'
           ? `<span class="eyebrow">VO₂max</span><span class="v num" style="font-size:1.6rem">${fmtNum(D.vdot, 1)}</span>`
           : `<span class="eyebrow">VDOT</span><span class="v num" style="font-size:1.6rem">${fmtNum(D.vdot, 1)}</span><span class="d">Leistungsindex nach Jack Daniels aus deinen Bestzeiten. Entspricht ungefähr der VO₂max, die zu diesen Zeiten passt.</span>`}</div>
@@ -427,8 +427,8 @@ function zonesCard(D) {
   const z = D.zones, a = z.anchors;
   const widths = z.widths.slice(); widths[0] = z.zones[0].speedHigh * 0.14; // Z1 has no lower bound; draw a representative slice
   const tot = widths.reduce((s, w) => s + w, 0);
-  const src = S.profile.lt1Pace || S.profile.lt2Pace ? 'aus deinen Schwellenwerten' : 'geschätzt aus Bestleistungen (kritische Geschwindigkeit)';
-  return `<div class="card"><div class="card-h"><h3>Pace-Zonen</h3><span class="small mono ink2">LT1 ${E.fmtPace(a.lt1Pace)} · LT2 ${E.fmtPace(a.lt2Pace)} · CS ${E.fmtPace(a.csPace)}</span></div>
+  const src = S.profile.lt1Pace || S.profile.lt2Pace ? 'aus deinen Schwellenwerten' : 'geschätzt aus Bestleistungen';
+  return `<div class="card"><div class="card-h"><h3>Pace-Zonen</h3><span class="small mono ink2">LT1 ${E.fmtPace(a.lt1Pace)} · Schwelle ${E.fmtPace(a.lt2Pace)}</span></div>
     <div class="zonebar" aria-hidden="true">${z.zones.map((q, i) => `<div class="z${i + 1}" style="flex:${Math.max(widths[i] / tot, 0.04)}">${q.id}</div>`).join('')}</div>
     <div class="tbl-wrap" style="margin-top:10px"><table><thead><tr><th>Zone</th><th class="num">Pace /km</th></tr></thead><tbody>
     ${z.zones.map((q, i) => `<tr><td><span class="zchip z${i + 1}">${q.id}</span> ${esc(q.name)}</td><td class="num mono">${q.paceSlow ? `${E.fmtPace(q.paceFast)}–${E.fmtPace(q.paceSlow)}` : `langsamer als ${E.fmtPace(q.paceFast)}`}</td></tr>`).join('')}
@@ -667,9 +667,9 @@ function renderAct() {
     }
     const lp = D.laps || [];
     if (lp.length > 1) {
-      const IN = { warmup: 'Einlaufen', cooldown: 'Auslaufen', active: 'Belastung', rest: 'Pause', recovery: 'Erholung', interval: 'Belastung' };
-      body += sec(D.lapsLabel || 'Runden (Uhr)', `<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Typ</th><th class="num">Strecke</th><th class="num">Zeit</th><th class="num">${run ? 'Pace' : 'km/h'}</th><th class="num">Ø HF</th><th class="num">Max HF</th><th class="num">Kadenz</th>${lp.some(l => l.power) ? '<th class="num">Watt</th>' : ''}</tr></thead><tbody>
-        ${lp.map(l => `<tr><td class="mono">${l.index + 1}</td><td class="small">${esc(IN[l.intensity] || l.intensity || '')}</td><td class="num mono">${l.distance ? (l.distance >= 1000 ? fmtNum(l.distance / 1000, 2) + ' km' : Math.round(l.distance) + ' m') : '–'}</td><td class="num mono">${E.fmtTime(l.duration)}</td><td class="num mono">${l.distance && l.duration ? (run ? E.fmtPace(l.duration / (l.distance / 1000)) : fmtNum(l.distance / l.duration * 3.6, 1)) : '–'}</td><td class="num mono">${l.hr || '–'}</td><td class="num mono">${l.maxHr || '–'}</td><td class="num mono">${l.cadence ? Math.round(l.cadence) : '–'}</td>${lp.some(x => x.power) ? `<td class="num mono">${l.power ? Math.round(l.power) : '–'}</td>` : ''}</tr>`).join('')}
+      const IN = { warmup: 'Einlaufen', cooldown: 'Auslaufen', active: 'Belastung', rest: 'Pause', recovery: 'Erholung', interval: 'Belastung' }, goal = lp.some(l => l.target);
+      body += sec(D.lapsLabel || 'Runden (Uhr)', `<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Typ</th>${goal ? '<th class="num">Ziel</th>' : ''}<th class="num">Strecke</th><th class="num">Zeit</th><th class="num">${run ? 'Pace' : 'km/h'}</th><th class="num">Ø HF</th><th class="num">Max HF</th><th class="num">Kadenz</th>${lp.some(l => l.power) ? '<th class="num">Watt</th>' : ''}</tr></thead><tbody>
+        ${lp.map(l => `<tr><td class="mono">${l.index + 1}</td><td class="small">${esc(IN[l.intensity] || l.intensity || '')}</td>${goal ? `<td class="num mono">${esc(l.target || '–')}</td>` : ''}<td class="num mono">${l.distance ? (l.distance >= 1000 ? fmtNum(l.distance / 1000, 2) + ' km' : Math.round(l.distance) + ' m') : '–'}</td><td class="num mono">${E.fmtTime(l.duration)}</td><td class="num mono">${l.distance && l.duration ? (run ? E.fmtPace(l.duration / (l.distance / 1000)) : fmtNum(l.distance / l.duration * 3.6, 1)) : '–'}</td><td class="num mono">${l.hr || '–'}</td><td class="num mono">${l.maxHr || '–'}</td><td class="num mono">${l.cadence ? Math.round(l.cadence) : '–'}</td>${lp.some(x => x.power) ? `<td class="num mono">${l.power ? Math.round(l.power) : '–'}</td>` : ''}</tr>`).join('')}
         </tbody></table></div>`);
     }
     if (s.device_product || s.intervals_id) body += `<p class="small muted">${s.device_product ? 'Gerät: ' + esc(s.device_product) : ''}${s.intervals_id ? ` · <a href="https://intervals.icu/activities/${encodeURIComponent(s.intervals_id)}" target="_blank" rel="noopener">in Intervals.icu öffnen</a>` : ''}${s.garmin_activity_id ? ` · <a href="https://connect.garmin.com/modern/activity/${encodeURIComponent(s.garmin_activity_id)}" target="_blank" rel="noopener">in Garmin Connect öffnen</a>` : ''}</p>`;
@@ -730,7 +730,7 @@ function athleteSummary() {
   return [
     `Profil: ${S.profile.age ? 'Alter ' + S.profile.age + ', ' : ''}${S.profile.weightKg ? 'Gewicht ' + S.profile.weightKg + ' kg, ' : ''}Max-HF ${S.profile.maxHR || '?'}, Ruhe-HF ${S.profile.restHR || '?'}, Lauftage/Woche ${S.profile.daysPerWeek || 'automatisch'}, Long-Run-Tag ${DOW_LONG[S.profile.longRunDay]}`,
     `Fitness: CTL ${fmtNum(m.ctl)}, ATL ${fmtNum(m.atl)}, TSB ${fmtNum(m.tsb)}, ACWR ${m.acwr == null ? '–' : fmtNum(m.acwr, 2)}, km letzte 7 Tage ${fmtNum(m.km7)}, Ø 4 Wochen ${fmtNum(m.kmWeekAvg4)}, Ø 12 Wochen ${fmtNum(m.kmWeekAvg12)}`,
-    D.perf ? `Leistung: CS ${E.fmtPace(1000 / D.perf.cs)}/km, D' ${fmtNum(D.perf.dPrime)} m, ${D.vo2Source === 'garmin' ? 'VO₂max' : 'VDOT'} ${fmtNum(D.vdot, 1)}. Prognosen: ${D.predictions.map(p => E.distLabel(p.distance) + ' ' + E.fmtTime(p.time)).join(', ')}` : 'Leistung: unbekannt',
+    D.perf ? `Leistung: Schwellenpace ${E.fmtPace(z.anchors.lt2Pace)}/km, ${D.vo2Source === 'garmin' ? 'VO₂max' : 'VDOT'} ${fmtNum(D.vdot, 1)}. Prognosen: ${D.predictions.map(p => E.distLabel(p.distance) + ' ' + E.fmtTime(p.time)).join(', ')}` : 'Leistung: unbekannt',
     `Zonen:\n${zoneTxt}`,
     `Wochen-km (älteste zuerst): ${D.weekly.slice(-10).map(w => fmtNum(w.km)).join(', ')}`,
     `Historie: ${a.lastRace ? `letzter Wettkampf ${E.distLabel(a.lastRace.distance)} am ${a.lastRace.date}${a.lastRace.time ? ' in ' + E.fmtTime(a.lastRace.time) : ''}, vor ${a.daysSinceRace} Tagen, Rest-Regeneration ${a.recoveryRemaining} Tage` : 'kein Wettkampf erkannt'}. ${a.detrained ? 'Trainingspause/Detraining erkannt.' : ''} ${a.recentBlock ? 'Frischer Trainingsblock vorhanden.' : ''}`,
@@ -1288,6 +1288,14 @@ function coachTools(markChanged, signal) {
     { name: 'create_plan', description: 'Erstellt einen vollständigen Trainingsplan bis zu einem Rennen und ersetzt einen vorhandenen. Distanz und Renndatum müssen vom Athleten stammen. wishes = alle Wünsche in eigenen Worten. long_run_day: 0=Mo … 6=So. Kommt created=false mit ask_athlete zurück, gib das dem Athleten weiter und frag ihn; nach seiner Zustimmung erneut aufrufen, bei einem ehrgeizigen Ziel mit confirmed=true. Dauert einige Minuten.',
       inputSchema: { type: 'object', properties: { distance_km: { type: 'number' }, race_date: day, target_time: { type: 'string', description: 'h:mm:ss oder mm:ss' }, start_date: day, name: { type: 'string' }, days_per_week: { type: 'integer' }, long_run_day: { type: 'integer' }, strength_per_week: { type: 'integer' }, wishes: { type: 'string' }, confirmed: { type: 'boolean' } }, required: ['distance_km', 'race_date'] },
       execute: guard(i => planFromChat(i, signal, say)) },
+    { name: 'set_threshold_pace', description: 'Setzt die Schwellenpace des Athleten (pace = m:ss pro km) oder mit pace = "auto" zurück auf den berechneten Wert. Sie gilt überall in Laufwerk; alle Pace-Zonen und Einheiten mit Zonen-Ziel richten sich danach, fest eingetragene Paces nicht (dafür set_workout oder change_plan). Liefert die gespeicherte Schwellenpace und die neuen Zonen.', inputSchema: { type: 'object', properties: { pace: { type: 'string' } }, required: ['pace'] },
+      execute: guard(async i => {
+        const auto = i.pace === 'auto', v = auto ? null : E.parseTime(String(i.pace).replace(/\s*\/?\s*km$/, ''));
+        if (!auto && !(v >= 150 && v <= 720)) throw new Error('pace als m:ss pro km angeben, zum Beispiel 4:05');
+        S.profile.lt2Pace = v; derive(); save('profile');
+        const z = zonesNow(); if (!z) throw new Error('Gespeichert, aber ohne Bestleistung oder Läufe gibt es noch keine Zonen');
+        return { ok: true, threshold_pace: E.fmtPace(z.anchors.lt2Pace), zones: z.zones.map(q => `${q.id} ${q.paceSlow ? E.fmtPace(q.paceFast) + '–' + E.fmtPace(q.paceSlow) : 'langsamer als ' + E.fmtPace(q.paceFast)}`) };
+      }) },
     { name: 'get_strength', description: 'Liefert geplantes Krafttraining zwischen zwei Daten.', inputSchema: { type: 'object', properties: { from: day, to: day }, required: ['from', 'to'] },
       execute: i => S.kraft.filter(k => k.date >= String(i.from) && k.date <= String(i.to)) },
     { name: 'set_strength', description: 'Legt Krafttraining an einem Datum an oder ändert es, auch an einem Tag mit Lauf. Steht nur im Kalender von Laufwerk, nicht auf der Uhr. min = Dauer in Minuten, exercises = Übungen mit Sätzen und Wiederholungen, eine pro Zeile.', inputSchema: { type: 'object', properties: { date: day, title: { type: 'string' }, min: { type: 'integer' }, exercises: { type: 'string' } }, required: ['date'] },
@@ -1315,13 +1323,13 @@ function intervalsTools() {
     { name: 'intervals_send_plan', description: 'Sendet die in Laufwerk geplanten Einheiten der nächsten Tage (aus dem Plan und einzelne) jetzt an Intervals.icu (von dort an die Uhr). Ohne diesen Aufruf passiert das erst beim nächsten Synchronisieren. Entfernt dort auch Laufwerk-Workouts, die in Laufwerk nicht mehr geplant sind.',
       inputSchema: { type: 'object', properties: {} },
       execute: async () => { await planWritten(); const k = await api('/api/quelle/plan', { method: 'POST' }); srv().connections.quelleLastUpload = new Date().toISOString(); return k; } },
-    { name: 'activity_details', description: 'Details der Läufe an einem Datum (YYYY-MM-DD) aus Intervals.icu: Kilometer-Splits, Runden bzw. Intervalle mit Pace und Puls.',
+    { name: 'activity_details', description: 'Details der Läufe an einem Datum (YYYY-MM-DD) aus Intervals.icu: hinterlegtes Workout (workout), Runden mit Pace und Puls (laps), Kilometer-Splits. Mit target sind die laps die wirklich gelaufenen Blöcke des Workouts, fastStepsRun von fastStepsPlanned sagt, wie viele geschafft sind: Danach beurteilst du die Einheit. Ohne target sind es Runden der Uhr, die spätestens nach 1 km enden: Gleich schnelle direkt hintereinander gehören zu einem Block, Reste von wenigen Sekunden zählen nicht.',
       inputSchema: { type: 'object', properties: { date: { type: 'string' } }, required: ['date'] },
       execute: async i => {
         const acts = S.activities.filter(a => a.date === String(i.date) && a.start).slice(0, 3);
         if (!acts.length) return { error: 'Keine Aktivität an diesem Tag' };
         return Promise.all(acts.map(a => api('/api/quelle/aktivitaet?start=' + encodeURIComponent(a.start))
-          .then(d => ({ name: a.name, sport: a.sport, summary: d.summary, splits: d.splits, laps: d.laps }), e => ({ name: a.name, error: e.message }))));
+          .then(d => ({ name: a.name, sport: a.sport, summary: d.summary, workout: d.workout, laps: d.laps, splits: d.splits }), e => ({ name: a.name, error: e.message }))));
       } }
   ];
 }
@@ -1339,7 +1347,7 @@ async function coachSend(text) {
   const history = S.chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(-12).map(m => ({ role: m.role, content: m.content }));
   while (history.length && history[0].role !== 'user') history.shift();
   let snapshot = null;
-  const now = () => JSON.stringify({ plan: S.plan, single: S.single, kraft: S.kraft }), mark = () => { if (!snapshot) snapshot = now(); };
+  const now = () => JSON.stringify({ plan: S.plan, single: S.single, kraft: S.kraft, threshold: S.profile.lt2Pace }), mark = () => { if (!snapshot) snapshot = now(); };
   const opts = { mode: 'coach', web: true, signal: coachCtl.signal, cache: false, onText: ({ text: t }) => { const el = $('#ai-live'), m = $('#msgs'); if (el) { const end = m.scrollHeight - m.scrollTop - m.clientHeight < 60; el.innerHTML = mdLite(t); if (end) scrollChat(); } } }; // reading further up is not interrupted
   const tools = CAP.tools ? [REVIEW_TOOL].concat(coachTools(mark, coachCtl.signal), srv()?.connections?.quelle ? intervalsTools() : []) : [];
   if (tools.length) opts.tools = tools;
@@ -1353,7 +1361,7 @@ async function coachSend(text) {
     S.coachBusy = false;
     if (conv) conv.updated = Date.now();
     if (snapshot === now()) snapshot = null; // the tool only asked back or failed
-    if (snapshot) { S.planUndo = snapshot; toast('Coach hat deine Einheiten geändert'); }
+    if (snapshot) { S.planUndo = snapshot; toast('Coach hat Änderungen gespeichert'); }
     save('chat'); if (snapshot) render(); else renderCoach(); // the main view may hold a half-filled form
     scrollChat();
   }
@@ -1405,7 +1413,7 @@ function viewDaten() {
     <div class="fgrid">
       <label class="f">LTHR (Schwellen-HF)<input type="number" id="p-lthr" data-p="lthr" value="${G.ltHr || p.lthr || ''}"${fixed(G.ltHr)} placeholder="${S.derived.zones && S.derived.zones.anchors.lthr ? S.derived.zones.anchors.lthr : ''}" inputmode="numeric"></label>
       <label class="f">LT1-Pace<input type="text" id="p-lt1" data-p="lt1Pace" data-pace="1" value="${paceVal(p.lt1Pace)}" placeholder="${S.derived.zones ? E.fmtPace(S.derived.zones.anchors.lt1Pace) : 'm:ss'}"></label>
-      <label class="f">LT2-Pace<input type="text" id="p-lt2" data-p="lt2Pace" data-pace="1" value="${G.ltSpeed ? E.fmtPace(1000 / G.ltSpeed) : paceVal(p.lt2Pace)}"${fixed(G.ltSpeed)} placeholder="${S.derived.zones ? E.fmtPace(S.derived.zones.anchors.lt2Pace) : 'm:ss'}"></label>
+      <label class="f">Schwellenpace (LT2)<input type="text" id="p-lt2" data-p="lt2Pace" data-pace="1" value="${paceVal(p.lt2Pace)}" placeholder="${S.derived.zones ? E.fmtPace(S.derived.zones.anchors.lt2Pace) : 'm:ss'}"></label>
       <label class="f">Typischer Wochenumfang km<input type="number" id="p-wk" data-p="weeklyKm" value="${p.weeklyKm || ''}" placeholder="${fmtNum(S.derived.metrics.kmWeekAvg12)}" inputmode="numeric"></label>
     </div>
   </section>
@@ -1847,7 +1855,7 @@ document.addEventListener('click', e => {
     case 'gm-connect': gmConnect(); break;
     case 'gm-disconnect': gmDisconnect(); break;
     case 'chat-del-yes': S.confirmChatDel = false; S.chats = S.chats.filter(c => c.id !== S.chatId); openChat(null); save('chat'); render(); toast('Chat gelöscht'); break;
-    case 'undo-plan': if (S.planUndo) { Object.assign(S, JSON.parse(S.planUndo)); S.planUndo = null; save('plan'); render(); toast('Änderungen zurückgenommen'); } break;
+    case 'undo-plan': if (S.planUndo) { const { threshold, ...old } = JSON.parse(S.planUndo); Object.assign(S, old); S.planUndo = null; if (threshold !== S.profile.lt2Pace) { S.profile.lt2Pace = threshold; derive(); save('profile'); } save('plan'); render(); toast('Änderungen zurückgenommen'); } break;
     case 'pb-accept': { const c = pbList().find(x => x.act === el.dataset.k); if (c) pbTake(c.act, c.distance, c.time); break; }
     case 'pb-edit': { const c = pbList().find(x => x.act === el.dataset.k); if (c) { PB = { k: c.act, km: String(c.distance / 1000).replace('.', ','), time: E.fmtTime(c.time), date: c.date }; render(); } break; }
     case 'pb-cancel': PB = null; render(); break;
@@ -1962,7 +1970,7 @@ document.addEventListener('change', e => {
     const k = t.dataset.p; let v = t.value.trim();
     if (t.dataset.text) { S.profile[k] = v; save('profile'); return; }
     if (t.dataset.pace) v = v ? E.parseTime(v) : null; else if (k === 'daysPerWeek' || k === 'longRunDay' || k === 'strengthPerWeek') v = v === '' ? null : Number(v); else v = v ? Number(v) : null;
-    if (v !== null && !isFinite(v)) { toast('Ungültiger Wert'); return; }
+    if (v !== null && (!isFinite(v) || t.dataset.pace && (v < 150 || v > 720))) { toast('Ungültiger Wert'); return; }
     S.profile[k] = v; derive(); save('profile'); afterClick(render);
   }
 });

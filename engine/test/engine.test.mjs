@@ -115,6 +115,11 @@ test('Garmin values replace the own estimates', () => {
   assert.equal(s.zones.anchors.lthr, 187);
   assert.deepEqual([s.zones.zones[0].hrLow, s.zones.zones[4].hrHigh, s.zones.zones[5].hrLow], [102, 205, null]);
   assert.ok(Math.abs(1000 / s.perf.cs - 225) < 2); // CS from the 5k/10k predictions ≈ 3:45/km
+  // one threshold pace: the one the athlete set wins over the watch and moves all zones
+  const at = lt2Pace => E.computeState(acts, { lt2Pace }, TODAY, garmin).zones, slow = at(260), quick = at(240);
+  assert.equal(Math.round(slow.anchors.lt2Pace), 260);
+  slow.zones.forEach((z, i) => assert.ok(z.paceFast > quick.zones[i].paceFast, z.id));
+  assert.ok(slow.zones[3].paceFast < 260 && slow.zones[3].paceSlow > 260, 'the threshold lies in Z4');
   assert.equal(E.computeState(acts, {}, TODAY).vo2Source, 'vdot'); // without Garmin: own estimates
 });
 

@@ -79,6 +79,34 @@ Das System MUST die geplanten Einheiten der nächsten Tage als Workouts (Kategor
 - **WHEN** eine Einheit nicht in die Textsyntax übersetzt werden kann
 - **THEN** wird sie übersprungen und in der Meldung mit Datum und Grund genannt
 
+#### Scenario: Lauf schon erledigt
+- **GIVEN** das Workout von heute ist gelaufen
+- **WHEN** Laufwerk Einheiten ersetzt oder löscht
+- **THEN** bleibt es im Kalender, damit es mit dem Lauf verknüpft bleibt
+
+### Requirement: Pace-Ziele auf der Uhr
+Intervals.icu gibt Pace-Ziele nur an die Uhr weiter, wenn der Athlet dort eine Schwellenpace hat. Ist das Feld leer, MUST Laufwerk es beim Senden mit seiner Schwellenpace füllen und bereits gesendete, noch nicht gelaufene Laufwerk-Workouts neu anlegen. Einen vorhandenen Wert MUST NOT es ändern. Den eigenen Wert MUST NOT es als Messwert zurücklesen. Gelingt das nicht, MUST die Meldung sagen, dass Pace-Ziele nicht auf die Uhr kommen.
+
+#### Scenario: Schwellenpace fehlt in Intervals.icu
+- **GIVEN** ein Athlet ohne Schwellenpace in Intervals.icu und ein Plan mit 3×2 km in 3:40–3:50
+- **WHEN** Laufwerk den Plan sendet
+- **THEN** enthält das Workout für die Uhr bei jedem 2-km-Schritt das Pace-Band 3:40–3:50
+
+#### Scenario: Eigene Schwellenpace
+- **GIVEN** der Athlet hat in Intervals.icu 4:00/km eingetragen
+- **THEN** bleibt der Wert unverändert
+
+### Requirement: Gelaufene Blöcke eines Workouts
+Ist ein Lauf mit einem Workout verknüpft, MUST das System dessen schnelle Schritte in der Aufzeichnung suchen und als Runden zeigen, mit Ziel, Strecke, Zeit, Pace und Puls; Automatikrunden der Uhr (jeder Kilometer) MUST NOT an ihre Stelle treten. Nicht gelaufene Wiederholungen MUST fehlen. Der Coach MUST dieselben Runden und das Workout bekommen.
+
+#### Scenario: 3×2 km mit Kilometerrunden
+- **GIVEN** ein gelaufenes Workout mit 3×2 km, die Uhr hat jeden Kilometer eine Runde beendet
+- **THEN** zeigen Workout-Ansicht und Coach drei Belastungen über 2 km
+
+#### Scenario: Wiederholung ausgelassen
+- **GIVEN** von 3×2 km wurden zwei gelaufen
+- **THEN** erscheinen zwei Belastungen, und der Coach erfährt, dass drei geplant waren
+
 ### Requirement: KI-Coach greift auf Intervals.icu zu
 Ist Intervals.icu verbunden, MUST der KI-Coach den Kalender lesen, Kalendereinträge löschen, den Plan sofort senden und Details einzelner Läufe (Splits, Intervalle) abrufen können. Löschen MUST nur auf ausdrücklichen Wunsch des Nutzers geschehen, auch bei Einträgen ohne Laufwerk-`external_id`. Ohne Verbindung MUST der Coach diese Werkzeuge nicht haben.
 

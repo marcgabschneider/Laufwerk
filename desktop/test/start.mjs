@@ -24,7 +24,7 @@ let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () =>
   if (/Erstelle einen vollständigen/.test(q)) return plan([...q.matchAll(/^W(\\d+): \\d{4}/gm)].map(m => wk(Number(m[1]))));
   if (/Ändere den bestehenden/.test(q)) return plan(/Gib die Wochen ([\\d, ]+) vollständig/.exec(q)[1].split(', ').map(n => wk(Number(n), true)));
   const planned = { distance_km: 10, race_date: '${RACE}', target_time: '45:00', name: 'Testrennen' };
-  const call = done ? null : /plan erstellen/.test(q) ? ['create_plan', planned] : /trotzdem/.test(q) ? ['create_plan', { ...planned, confirmed: true }] : /mehr umfang/.test(q) ? ['change_volume', { percent: 15 }]
+  const call = done ? null : /plan erstellen/.test(q) ? ['create_plan', planned] : /trotzdem/.test(q) ? ['create_plan', { ...planned, confirmed: true }] : /schwellenpace/.test(q) ? ['set_threshold_pace', { pace: '4:05' }] : /mehr umfang/.test(q) ? ['change_volume', { percent: 15 }]
     : /umbauen/.test(q) ? ['change_plan', { wish: 'Kraft dazu', from: '${W3}', to: '${W3END}' }] : /anlegen/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Lockerer Testlauf', dsl: 'RUN 50min 5:30-5:50', type: 'easy' }]
     : /ändern/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Schwellenlauf', dsl: 'WU 15min Z2; 20min 4:10-4:20; CD 10min Z1', type: 'quality' }] : /löschen/.test(q) ? ['remove_workout', { date: '${DAY}' }] : null;
   const text = call ? '' : /tabelle/.test(q) ? '## Vergleich\\n\\n| Lauf | Pace |\\n|---|---|\\n| **locker** | 5:30 |\\n\\n1. eins\\n2. <img src=x>' : 'Antwort der KI', all = { text, tool_calls: call ? [{ name: call[0], input: call[1] }] : [] };
@@ -47,7 +47,7 @@ const icu = http.createServer(async (req, res) => {
   if (/bulk-delete/.test(req.url)) { calendar = []; return send({ eventsDeleted: 1 }); }
   if (req.method === 'POST') { calendar = JSON.parse(b); return send(calendar.map((e, i) => ({ ...e, id: i + 1 }))); }
   if (/events/.test(req.url)) return send([]);
-  send({ id: 'i0', name: 'Test Läufer', sportSettings: [] });
+  send({ id: 'i0', name: 'Test Läufer', sportSettings: [{ id: 7, types: ['Run'] }] });
 }).listen(0, '127.0.0.1');
 await new Promise(r => icu.on('listening', r));
 // fake map: every piece is the same picture; keeps what was asked for
@@ -113,7 +113,12 @@ try {
   await a.until(`document.querySelector('[data-act=coach-send]')`); await a.ev(`document.querySelector('[data-tab=kalender]').click()`); ok(await a.until(`/Lockerer Testlauf/.test(document.querySelector('#main').innerText)`), 'calendar shows it'); await shot(a, '6-kalender');
   await a.ev(post('/api/quelle/plan', {})); ok(calendar[0]?.start_date_local === DAY + 'T00:00:00' && /Testlauf/.test(calendar[0].name), 'and it is sent to Intervals.icu');
   await says(a, 'Bitte ändern'); ok(await a.until(`${single}?.days?.length === 1 && ${single}.days[0].title === 'Schwellenlauf'`), 'coach changes it');
-  await a.until(`document.querySelector('[data-act=coach-send]')`); await says(a, 'Bitte löschen'); ok(await a.until(`!(${single}?.days || []).length`), 'coach deletes it');
+  await a.until(`document.querySelector('[data-act=coach-send]')`); await a.ev(`document.querySelector('[data-tab=heute]').click()`); const threshold = `document.querySelector('#threshold')?.textContent`, old = await a.ev(`return ${threshold}`);
+  await says(a, 'Setz meine schwellenpace'); const read = `(await (await fetch('/api/doc?path=data/users/local/profile')).json()).data.profile.lt2Pace`;
+  ok(await a.until(`${threshold} === '4:05/km' && document.querySelector('[data-act=undo-plan]')`) && await a.until(`${read} === 245`) && old !== '4:05/km', 'coach sets the threshold pace, the start page shows it');
+  await a.ev(`document.querySelector('[data-tab=daten]').click()`); ok(await a.until(`document.querySelector('#p-lt2')?.value === '4:05'`), 'and so do the settings');
+  await a.ev(`document.querySelector('[data-act=undo-plan]').click()`); ok(await a.until(`document.querySelector('#p-lt2')?.value === '' && document.querySelector('#p-lt2').placeholder + '/km' === '${old}' && ${read} === null`), 'undoing brings the computed one back');
+  await says(a, 'Bitte löschen'); ok(await a.until(`!(${single}?.days || []).length`), 'coach deletes it');
   await a.until(`document.querySelector('[data-act=coach-send]')`); await a.ev(post('/api/quelle/plan', {})); ok(calendar.length === 0, 'and it disappears from Intervals.icu');
   // a whole plan from the chat: one objection, then it is done
   const planDoc = `(await (await fetch('/api/doc?path=data/users/local/plan')).json()).data?.plan`, kraftDoc = `(await (await fetch('/api/doc?path=data/users/local/kraft')).json()).data?.items`, ready = `document.querySelector('[data-act=coach-send]')`;

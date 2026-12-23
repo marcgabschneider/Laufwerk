@@ -194,8 +194,9 @@
 
   function computeZones(profile, perf, weeklyKm, hrEstimate) {
     if (!perf) return null;
-    const cs = perf.cs;
-    const lt2 = profile.lt2Pace ? paceToSpeed(profile.lt2Pace) : 0.96 * cs;
+    // a known threshold pace moves all zones, else a changed threshold would leave the zones and with them the plan as they were
+    const cs = profile.lt2Pace ? paceToSpeed(profile.lt2Pace) / 0.96 : perf.cs;
+    const lt2 = 0.96 * cs;
     const lt1 = profile.lt1Pace ? paceToSpeed(profile.lt1Pace) : lt1Fraction(weeklyKm) * cs;
     const vmax6 = cs + perf.dPrime / 360;
     const edges = [0, 0.88 * lt1, lt1, (lt1 + lt2) / 2, cs, vmax6, vmax6 * 1.25];
@@ -1250,10 +1251,10 @@
 
   /** Values from the watch (Intervals.icu, earlier directly from Garmin) replace the engine's own estimates:
    *  threshold pace and HR, max/rest HR, HR zones, race predictions (which then define CS and
-   *  through it the pace zones) and VO2max. */
+   *  through it the pace zones) and VO2max. Only a threshold pace the athlete has set (profile) stays. */
   function applyGarmin(profile, g) {
     const p = Object.assign({}, profile);
-    if (g.ltSpeed) p.lt2Pace = speedToPace(g.ltSpeed);
+    if (g.ltSpeed && !p.lt2Pace) p.lt2Pace = speedToPace(g.ltSpeed);
     if (g.ltHr) p.lthr = g.ltHr;
     if (g.maxHr) p.maxHR = g.maxHr;
     if (g.restHr) p.restHR = g.restHr;

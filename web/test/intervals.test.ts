@@ -130,6 +130,49 @@ test('mapping and splits', () => {
   assert.ok(I.windows('2024-06-01', new Date('2026-12-07T10:00:00Z')).length === 3);
 });
 
+test('what was run of a workout: its fast steps, not the 1 km laps of the watch', () => {
+  // 3 km easy, then km at 3:42 and 3 min jogging between
+  const rec = (reps: number) => {
+    const time = [0], distance = [0], heartrate = [120]; const go = (sec: number, pace: number, hr: number) => { for (let i = 0; i < sec; i++) { time.push(time.length); distance.push(distance.at(-1)! + 1000 / pace); heartrate.push(hr); } };
+    go(900, 300, 140); for (let i = 0; i < reps; i++) { go(444, 222, 180); go(180, 420, 150); } go(600, 330, 150); return { time, distance, heartrate };
+  };
+  const pace = (start: number, end: number) => ({ start, end, units: 'secs/km' });
+  const doc = (fast: any) => ({ steps: [{ distance: 3000, duration: 935, pace: pace(293, 333) }, { reps: 3, steps: [{ ...fast, pace: pace(220, 230) }, { duration: 180, pace: pace(333, 392) }] }, { distance: 2000, pace: pace(333, 392) }] });
+  for (const fast of [{ distance: 2000, duration: 450 }, { duration: 444 }]) {
+    const r = I.workoutLaps(rec(3), doc(fast)); assert.deepEqual([r.planned, r.found], [3, 3]);
+    assert.deepEqual(r.laps.map(l => l.intensity), ['warmup', 'active', 'recovery', 'active', 'recovery', 'active', 'cooldown']);
+    for (const l of r.laps.filter(l => l.target)) { assert.ok(Math.abs(l.distance - 2000) < 10 && Math.abs(l.duration - 444) < 3 && l.hr >= 179, JSON.stringify(l)); assert.equal(l.target, '3:40–3:50'); }
+  }
+  assert.deepEqual([I.workoutLaps(rec(2), doc({ distance: 2000 })).found, I.workoutLaps(rec(0), doc({ distance: 2000 })).planned], [2, 0], 'reps that were not run are not made up');
+  const paused = rec(3); for (let i = 1000; i < paused.time.length; i++) paused.time[i] += 300;
+  assert.ok(Math.abs(I.workoutLaps(paused, doc({ distance: 2000 })).laps[1].duration - 444) < 12, 'a pause is not running time');
+  assert.equal(I.workoutLaps(rec(3), { steps: [{ duration: 3000, pace: pace(300, 320) }] }).found, 0, 'steady run'); assert.equal(I.workoutLaps(rec(3), undefined).found, 0);
+});
+
+test('pace targets reach the watch: threshold pace filled in once, workouts sent before are created anew', async () => {
+  await S.runAs('emil', async () => {
+    let own: number | undefined; const day = E.isoDate(E.addDays(new Date(), 1)), sport = () => [{ id: 7, types: ['Run'], threshold_pace: own }];
+    handler = c => { if (/sport-settings/.test(c.url)) own = c.body.threshold_pace; return { json: /wellness|activities/.test(c.url) ? [] : { ...athlete, sportSettings: sport() } }; };
+    await I.intervalsConnect('0', KEY_A); S.setDoc('profile', { profile: { efforts: [{ distance: 10000, time: 2400, date: day, source: 'manual' }] } });
+    S.setDoc('einheiten', { days: [{ date: day, type: 'quality', title: 'Schwelle', dsl: 'WU 2km Z2; 20min Z4', notes: '' }] });
+    calls = []; await I.intervalsUpload();
+    const lt2 = 1000 / E.computeState([], S.getDoc('profile').profile, new Date()).zones.anchors.lt2Pace;
+    assert.match(calls[1].url, /\/sport-settings\/7\?recalcHrZones=false$/); assert.ok(own && Math.abs(own - lt2) < 0.02, `${own} ${lt2}`);
+    assert.deepEqual(calls.map(c => c.method), ['GET', 'PUT', 'POST'], 'nothing sent before, nothing to delete');
+    assert.equal((await I.fetchMetrics({ athleteId: '0', key: KEY_A })).ltSpeed, undefined, 'the own value does not come back as a measured one');
+    calls = []; await I.intervalsUpload(); assert.equal(calls.length, 0);
+    const today = E.isoDate(new Date()), doc = S.getDoc('einheiten').days; S.setDoc('einheiten', { days: [{ ...doc[0], date: today }] }); await I.intervalsUpload(); S.setDoc('einheiten', { days: [] });
+    assert.equal(I.intervalsUploadPreview().remove, 1);
+    const before = handler; handler = c => /activities/.test(c.url) ? { json: c.url.includes('newest=' + day) ? [run(1, today)] : [] } : before(c); await I.intervalsDownload(); handler = before;
+    assert.equal(I.intervalsUploadPreview().remove, 0, 'a workout already run stays'); S.setDoc('einheiten', { days: doc });
+    // an installation that has sent workouts before; the athlete has a threshold pace of their own
+    const st = S.readJson<any>('sync/intervals.json'); delete st.pace; S.writeJson('sync/intervals.json', st); own = 4.1667;
+    calls = []; assert.equal((await I.intervalsUpload()).created, 1);
+    assert.deepEqual([calls.map(c => c.method), own, calls[1].body.length], [['GET', 'PUT', 'POST'], 4.1667, 1]); assert.match(calls[1].url, /bulk-delete/);
+    assert.equal((await I.fetchMetrics({ athleteId: '0', key: KEY_A })).ltSpeed, 4.1667);
+  });
+});
+
 test('single sessions without a plan are sent and removed again', async () => {
   await S.runAs('dora', async () => {
     handler = c => ({ json: c.method === 'PUT' ? { eventsDeleted: 1 } : c.method === 'POST' ? [] : athlete });
@@ -155,11 +198,11 @@ test('plan: text syntax, upsert by external id, removed days deleted, foreign wo
     assert.equal(I.dayToIntervals({ date: day(2), title: 'L', dsl: 'RUN 40min 5:30' }, zones, 300).description, '- 40m 5:25-5:35/km Pace');
 
     calls = [];
-    handler = c => ({ json: c.url.includes('bulk-delete') ? { eventsDeleted: c.body.length } : c.body.map((e: any) => ({ ...e, push_errors: null })) });
+    handler = c => ({ json: c.method === 'GET' ? { sportSettings: [{ id: 7, types: ['Run'], threshold_pace: 4.2 }] } : c.url.includes('bulk-delete') ? { eventsDeleted: c.body.length } : c.body.map((e: any) => ({ ...e, push_errors: null })) });
     const r1 = await I.intervalsUpload();
     assert.deepEqual([r1.created, r1.deleted, r1.errors.length], [2, 0, 1], 'lap step reported, not sent');
-    const sent = calls[0].body;
-    assert.match(calls[0].url, /events\/bulk\?upsert=true/);
+    const { body: sent, url } = calls.find(c => c.method === 'POST')!;
+    assert.match(url, /events\/bulk\?upsert=true/);
     assert.deepEqual(sent.map((e: any) => [e.category, e.type, e.external_id, e.start_date_local]), [day(1), day(2)].map(d => ['WORKOUT', 'Run', 'lw-anna-' + d, d + 'T00:00:00']));
 
     plan([{ date: day(1), title: 'Intervalle', dsl: 'WU 15min Z2; 5x(1000m 4:00, 2min Z1); CD 10min Z1' }, { date: day(4), title: 'Neu', dsl: 'RUN 30min 5:30' }]);

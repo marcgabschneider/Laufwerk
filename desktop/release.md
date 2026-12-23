@@ -23,6 +23,10 @@ Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfas
 - Der Coach erstellt ganze Pläne im Chat und ändert Wochen oder den ganzen Plan, zum Beispiel „erhöhe den Umfang um 10 %“
 - „Mit Coach anpassen“ im Plan, für den ganzen Plan und für jede Woche
 - Krafttraining im Plan und im Kalender (nicht auf der Uhr)
+- Der Coach erkennt, was du von einem Workout wirklich gelaufen bist (3×2 km statt einzelner Kilometer)
+- Pace-Ziele kommen auf die Uhr, auch bei Intervallen
+- Eine Schwellenpace für alles, der Coach kann sie ändern
+- Blasse Karte hinter deiner Strecke, Werte in den Kurven ablesen
 - Updates in der App: *Einstellungen → Version*
 
 Wer schon Laufwerk hat, installiert diese Version ein letztes Mal von Hand darüber. Ab dann geht es mit einem Klick in den Einstellungen. Die Daten bleiben erhalten.

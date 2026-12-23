@@ -34,8 +34,19 @@ Der Nutzer MUST jeden Vorschlag übernehmen, mit geänderter Strecke, Zeit und g
 - **THEN** wird für 10 km nur ein Lauf schneller als 37:36 vorgeschlagen, nicht der nächstlangsamere
 
 ### Requirement: Bestzeiten als Grundlage der Leistungswerte
-Gibt es übernommene oder selbst eingetragene Bestzeiten, MUST das System Schwellentempo, Zonen und Prognosen allein daraus berechnen. Nur ohne solche Bestzeiten MUST es die automatische Schätzung aus Aktivitäten verwenden.
+Gibt es übernommene oder selbst eingetragene Bestzeiten, MUST das System Schwellenpace, Zonen und Prognosen allein daraus berechnen (Ausnahme siehe „Eine Schwellenpace“). Nur ohne solche Bestzeiten MUST es die automatische Schätzung aus Aktivitäten verwenden.
 
 #### Scenario: Eigene Bestzeit vorhanden
 - **GIVEN** eine übernommene 10-km-Bestzeit
 - **THEN** fließen automatisch geschätzte Leistungen nicht in die Berechnung ein
+
+### Requirement: Eine Schwellenpace
+Laufwerk MUST überall dieselbe Schwellenpace verwenden und zeigen: Startseite, Zonen, Einstellungen, Coach, Planung und Workouts für die Uhr. Es gilt der Reihe nach: der vom Athleten festgelegte Wert im Profil, der Wert der Datenquelle, die Berechnung aus Bestzeiten oder Läufen. Alle Zonen MUST sich nach ihr richten. Die kritische Geschwindigkeit ist eine Rechengröße und MUST NOT gezeigt oder dem Coach genannt werden. Der Coach MUST die Schwellenpace auf Wunsch ändern und zurücksetzen können.
+
+#### Scenario: Coach ändert die Schwellenpace
+- **WHEN** der Nutzer den Coach bittet, die Schwellenpace auf 4:05 zu setzen
+- **THEN** zeigen Startseite und Einstellungen 4:05, die Zonen sind verschoben, und der Nutzer kann es rückgängig machen
+
+#### Scenario: Zurück auf automatisch
+- **WHEN** der Nutzer das Feld in den Einstellungen leert
+- **THEN** gilt überall wieder der berechnete Wert
