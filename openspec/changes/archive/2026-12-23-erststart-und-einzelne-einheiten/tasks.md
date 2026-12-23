@@ -20,4 +20,4 @@
 ## 5. Abnahme
 
 - [x] 5.1 Tests, Typprüfung und `desktop/test/start.mjs` bestehen
-- [ ] 5.2 Anmeldung mit echtem ChatGPT- und Google-Konto in der App
+- [x] 5.2 Anmeldung mit echtem ChatGPT- und Google-Konto in der App

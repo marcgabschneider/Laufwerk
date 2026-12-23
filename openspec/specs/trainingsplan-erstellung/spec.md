@@ -2,65 +2,79 @@
 
 ## Purpose
 
-Erstellt aus einer Vorlage (oder ohne Vorlage frei) einen pace-basierten Trainingsplan, der zu Zeitraum, Wochenplan und Wünschen des Nutzers passt, und hält ihn beim Umplanen an der Vorlage.
+Erstellt aus eingebautem Trainingswissen und den Daten des Nutzers einen pace-basierten Trainingsplan, der zu Ziel, Zeitraum, Wochenplan und Wünschen passt.
 
 ## Requirements
 
-### Requirement: Vorlage als Grundlage übernehmen
-Reicht die Zeit bis zum Rennen für die ganze Vorlage, MUST die KI deren Wochen 1:1 übernehmen (Einheiten, Umfänge, Paces) und nur Tage verschieben, wo Wochenplan und Wünsche des Nutzers es verlangen.
+### Requirement: Plan aus eingebautem Trainingswissen
+Die KI MUST den Plan selbst schreiben, aus den im Projekt liegenden Trainingsprinzipien, den Richtwerten der Distanz und den Daten des Nutzers. Das Wissen MUST für 5 km, 10 km, Halbmarathon und Marathon vollständig vorliegen: Spitzenumfang nach Zielzeit, Phasen, Schlüsseleinheiten, langer Lauf und Taper.
 
-#### Scenario: Plan aus Vorlage
-- **GIVEN** eine 12-Wochen-Vorlage und genau 12 Wochen bis zum Rennen
+#### Scenario: Marathon in 2:50
+- **GIVEN** das Ziel ist ein Marathon in 2:50 und die Wochen reichen für den Aufbau
 - **WHEN** der Plan erstellt wird
-- **THEN** entsprechen Einheiten und Wochenumfänge der Vorlage, abgesehen von Verschiebungen auf andere Wochentage
+- **THEN** orientiert sich der Spitzenumfang an 100–130 km pro Woche, ohne dass eine Internetsuche stattfindet
 
-#### Scenario: Plan zeigt seine Vorlage
-- **WHEN** ein Plan aus einer Vorlage erstellt wurde
-- **THEN** zeigt der Plan Name und Link der Vorlage
+### Requirement: Umfang vom aktuellen Stand aus steigern
+Das System MUST je Woche eine Obergrenze aus dem bisherigen Training berechnen und der KI vorgeben. Einheiten MUST NOT kürzer als die berechnete Mindestlänge sein (8 km, bei kleinem Umfang weniger), außer ein Wunsch verlangt es.
 
-### Requirement: Pace-basierte Einheiten
-Alle Einheiten MUST über Pace bzw. Zonen der Pace definiert sein, nicht über Herzfrequenz. Nennt die Vorlage Paces, MUST der Plan diese Paces übernehmen; HF-Angaben der Vorlage entfallen.
-
-#### Scenario: Vorlage mit Pace und HF
-- **GIVEN** die Vorlage nennt für einen Lauf 4:35 min/km und 80–85 % HFmax
+#### Scenario: Wenig Umfang zuletzt
+- **GIVEN** der Nutzer lief zuletzt 37 km pro Woche und früher 69 km
 - **WHEN** der Plan erstellt wird
-- **THEN** hat die Einheit das Pace-Ziel 4:35 min/km und kein HF-Ziel, auch im Workout auf der Uhr
+- **THEN** beginnt der Rahmen bei etwa 46 km und steigt mit Entlastungswochen an
 
-### Requirement: An den Wochenplan anpassen
-Die KI MUST die Einheiten auf die Lauftage und Zeitfenster des Nutzers legen und seine Wünsche (z. B. Urlaub, feste Termine) umsetzen.
+### Requirement: Ruhetag
+Jede Woche des Plans MUST mindestens einen Tag ohne Lauf haben, außer der Nutzer hat 7 Lauftage gewählt.
 
-#### Scenario: Lauftag nicht verfügbar
-- **GIVEN** die Vorlage hat dienstags einen langen Lauf und der Nutzer hat dienstags keine Zeit
-- **WHEN** der Plan erstellt wird
-- **THEN** liegt die Einheit an einem anderen passenden Tag derselben Woche
+#### Scenario: KI plant sieben Läufe
+- **GIVEN** „Automatisch“ bei den Lauftagen
+- **WHEN** die KI für eine Woche sieben Läufe schreibt
+- **THEN** streicht das System den kürzesten lockeren Lauf und verlängert andere lockere Läufe
 
-### Requirement: Mehr Zeit als die Vorlage
-Sind bis zum Rennen mehr Wochen als die Vorlage hat, MUST der Plan vor der Vorlage einen ruhigen Aufbau haben, der beim aktuellen Wochenschnitt des Nutzers beginnt und den Umfang langsam bis zur ersten Vorlagenwoche steigert.
+### Requirement: Mittellanger Lauf und Wechsel der langen Läufe
+Der Planer MUST ab 4 Lauftagen einen mittellangen Lauf unter der Woche vorsehen und nach der Grundlagenphase lange Läufe zwischen locker und mit Tempo abwechseln.
 
-#### Scenario: 16 Wochen bei 12-Wochen-Vorlage
-- **GIVEN** 16 Wochen bis zum Rennen, eine 12-Wochen-Vorlage und ein Wochenschnitt von 45 km
-- **WHEN** der Plan erstellt wird
-- **THEN** beginnen die ersten 4 Wochen bei etwa 45 km und steigern sich gleichmäßig in Richtung des Umfangs der ersten Vorlagenwoche; danach folgt die Vorlage
+#### Scenario: Aufbauphase
+- **GIVEN** ein Plan mit 6 Lauftagen
+- **WHEN** zwei normale Wochen der Aufbauphase aufeinander folgen
+- **THEN** hat jede einen mittellangen Lauf, und nur einer der beiden langen Läufe enthält Tempo
 
-### Requirement: Weniger Zeit als die Vorlage
-Sind bis zum Rennen weniger Wochen als die Vorlage hat, MUST die KI die passenden letzten Vorlagenwochen als Orientierung bekommen und den Plan frei gestalten (Umfang, Paces und Einheiten nach Form und verbleibender Zeit).
-
-#### Scenario: 3 Wochen bei 12-Wochen-Vorlage
-- **GIVEN** 3 Wochen bis zum Rennen und eine 12-Wochen-Vorlage
-- **WHEN** der Plan erstellt wird
-- **THEN** bekommt die KI die Vorlagenwochen 10 bis 12 als Orientierung und erstellt die 3 Wochen frei
-
-### Requirement: Umplanen auf Basis der Vorlage
-Coach und spätere Umplanungen MUST die gespeicherte Vorlage kennen und Änderungen oder alternative Workouts aus ihr ableiten.
+### Requirement: Umplanen auf Basis des Plans
+Der Coach MUST Änderungen aus dem bestehenden Plan und denselben Trainingsprinzipien ableiten wie der Planer.
 
 #### Scenario: Einheit tauschen
-- **GIVEN** ein Plan aus einer Vorlage
 - **WHEN** der Nutzer den Coach bittet, eine Intervalleinheit zu ersetzen
-- **THEN** schlägt der Coach eine Alternative vor, die zum Zweck und Tempo der Vorlage passt
+- **THEN** schlägt der Coach eine Einheit mit gleichem Zweck und Tempo vor
 
-### Requirement: Freie Erstellung ohne Vorlage
-Findet das System keine Vorlage, MUST der Planer den Plan wie bisher frei erstellen, ebenfalls pace-basiert.
+### Requirement: Einheiten nach Pace
+Alle Einheiten MUST über Pace bzw. Zonen der Pace definiert sein, nicht über Herzfrequenz.
 
-#### Scenario: Keine Vorlage gefunden
-- **WHEN** weder Katalog noch Websuche eine Vorlage liefern
-- **THEN** erstellt die KI den Plan frei, und der Plan zeigt keine Vorlage an
+#### Scenario: Einheit auf der Uhr
+- **WHEN** eine Einheit des Plans an die Uhr gesendet wird
+- **THEN** hat sie ein Pace-Ziel und kein HF-Ziel
+
+### Requirement: Lauftage und Zeitfenster einhalten
+Die KI MUST die Einheiten auf die Lauftage und Zeitfenster des Nutzers legen und seine Wünsche (z. B. Urlaub, feste Termine, weitere Rennen) umsetzen.
+
+#### Scenario: Tag ohne Zeit
+- **GIVEN** der Nutzer hat dienstags „Keine“ Zeit
+- **WHEN** der Plan erstellt wird
+- **THEN** liegt dienstags kein Lauf
+
+### Requirement: Lauftage automatisch als Voreinstellung
+Neue Profile MUST bei „Lauftage pro Woche“ mit „Automatisch“ starten. Dann MUST die KI die Zahl der Lauftage selbst festlegen. Eine vom Nutzer gewählte Zahl MUST erhalten bleiben.
+
+#### Scenario: Neues Konto
+- **WHEN** ein Nutzer ohne Profil seinen ersten Plan erstellt
+- **THEN** steht „Automatisch“ und die KI bekommt „nicht festgelegt – du entscheidest“
+
+### Requirement: Zielzeit-Vorschlag
+Gibt der Nutzer keine Zielzeit an, MUST die KI vor der Planerstellung eine realistische Zielzeit vorschlagen, begründet mit den Wochen bis zum Rennen und der aktuellen Form (z. B. Schwellentempo, Prognose). Der Nutzer MUST den Vorschlag annehmen oder eine eigene Zielzeit eingeben; erst dann wird der Plan erstellt.
+
+#### Scenario: Keine Zielzeit angegeben
+- **GIVEN** das Ziel ist 10 km in 12 Wochen ohne Zielzeit
+- **WHEN** der Nutzer einen Plan erstellen lässt
+- **THEN** zeigt das System einen begründeten Vorschlag und fragt nach Zustimmung
+
+#### Scenario: Vorschlag abgelehnt
+- **WHEN** der Nutzer den Vorschlag ablehnt
+- **THEN** erstellt das System noch keinen Plan, und der Nutzer gibt eine eigene Zielzeit ein

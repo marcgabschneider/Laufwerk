@@ -1,7 +1,13 @@
-## ADDED Requirements
+# datenquelle-intervals Specification
 
-### Requirement: Intervals.icu pro Nutzer verbinden
-Jeder Nutzer MUST im Frontend seinen API-Schlüssel von Intervals.icu eintragen können (Athleten-ID `0`, nicht abgefragt). Das System MUST die Angaben vor dem Speichern mit einer Testabfrage prüfen. Der Schlüssel MUST nur im Vault des Nutzers liegen, MUST nicht in Logs oder Antworten an den Browser erscheinen und MUST nicht für andere Nutzer sichtbar sein. Das Frontend MUST erklären, wie man Konto, Quellenverbindung und Schlüssel bei Intervals.icu anlegt.
+## Purpose
+
+Verbindet Laufwerk mit Intervals.icu: Läufe und Leistungswerte lesen, geplante Einheiten als Workouts für die Uhr schreiben.
+
+## Requirements
+
+### Requirement: Intervals.icu verbinden
+Der Nutzer MUST im Frontend seinen API-Schlüssel von Intervals.icu eintragen können (Athleten-ID `0`, nicht abgefragt). Das System MUST die Angaben vor dem Speichern mit einer Testabfrage prüfen. Der Schlüssel MUST nur im Vault des Nutzers liegen, MUST nicht in Logs oder Antworten an den Browser erscheinen. Das Frontend MUST erklären, wie man Konto, Quellenverbindung und Schlüssel bei Intervals.icu anlegt.
 
 #### Scenario: Gültiger Schlüssel
 - **GIVEN** ein Nutzer ohne Verbindung
@@ -16,13 +22,8 @@ Jeder Nutzer MUST im Frontend seinen API-Schlüssel von Intervals.icu eintragen 
 - **WHEN** der Nutzer die Verbindung trennt
 - **THEN** wird der Schlüssel gelöscht, und bereits übernommene Aktivitäten bleiben erhalten
 
-#### Scenario: Zwei Nutzer
-- **GIVEN** Anna und Ben haben unterschiedliche Schlüssel eingetragen
-- **WHEN** Ben synchronisiert
-- **THEN** werden nur Bens Daten gelesen und geschrieben
-
 ### Requirement: Aktivitäten lesen
-Das System MUST Aktivitäten des Nutzers über die Intervals.icu-API laden und als Läufe in den Vault übernehmen, ohne vorhandene Einträge zu verdoppeln. Beim ersten Abruf MUST es den verfügbaren Zeitraum laden, danach nur Neues ab dem letzten Abruf. Aktivitäten ohne Daten (leere Strava-Platzhalter) MUST übersprungen werden.
+Das System MUST Aktivitäten des Nutzers über die Intervals.icu-API laden und als Läufe in den Vault übernehmen, ohne vorhandene Einträge zu verdoppeln. Den Umfang jedes Abrufs regelt die Fähigkeit `intervals-abruf`. Aktivitäten ohne Daten (leere Strava-Platzhalter) MUST übersprungen werden.
 
 #### Scenario: Erste Synchronisierung
 - **GIVEN** Intervals.icu enthält 40 Aktivitäten
@@ -86,10 +87,10 @@ Ist Intervals.icu verbunden, MUST der KI-Coach den Kalender lesen, Kalendereintr
 - **THEN** bietet der Coach keine Intervals.icu-Werkzeuge an
 
 ### Requirement: Fehler und Ratenbegrenzung
-Das System MUST Anfragen an Intervals.icu mit einem Browser-User-Agent senden und die Grenzen (10 Anfragen/s) einhalten. Bei 429 MUST es die Wartezeit aus `Retry-After` beachten, den Vorgang abbrechen und den Stand sichern. Alle Fehlermeldungen MUST ohne Schlüssel angezeigt werden.
+Das System MUST Anfragen an Intervals.icu mit einem eigenen User-Agent senden, den die Schutzseite des Dienstes zulässt, und die Grenzen (10 Anfragen/s) einhalten. Bei 429 MUST es die Wartezeit aus `Retry-After` beachten, bei kurzer Wartezeit selbst erneut lesen, sonst abbrechen und den Stand sichern. Alle Fehlermeldungen MUST ohne Schlüssel angezeigt werden.
 
 #### Scenario: Ratenlimit
-- **WHEN** Intervals.icu mit 429 antwortet
+- **WHEN** Intervals.icu mit 429 und einer langen Wartezeit antwortet
 - **THEN** bricht Laufwerk ab, zeigt die Wartezeit und behält bereits übernommene Daten
 
 #### Scenario: Dienst nicht erreichbar
