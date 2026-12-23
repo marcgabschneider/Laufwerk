@@ -33,3 +33,14 @@ Ist Laufwerk auf mehreren Geräten offen, MUST NOT ein Gerät mit veraltetem Sta
 #### Scenario: Rückkehr zum Gerät
 - **WHEN** der Nutzer zu einem Gerät zurückkehrt und dort nichts ausfüllt
 - **THEN** zeigt es die Änderungen des anderen Geräts
+
+### Requirement: Herunterziehen aktualisiert
+Zieht der Nutzer am Handy die Seite von ganz oben nach unten, MUST Laufwerk neue Aktivitäten holen und danach alles neu laden. Ungesendetes und laufende KI-Antworten MUST NOT dabei verloren gehen.
+
+#### Scenario: Herunterziehen
+- **WHEN** der Nutzer die Seite nach unten zieht und loslässt
+- **THEN** sieht er den neuesten Stand im selben Reiter
+
+#### Scenario: Nicht erreichbar
+- **WHEN** der Rechner dabei nicht antwortet
+- **THEN** bleibt die Seite stehen und eine Meldung nennt den Grund

@@ -18,7 +18,10 @@ export type Style = keyof typeof TOOLS;
 export const isStyle = (s: unknown): s is Style => typeof s === 'string' && Object.hasOwn(TOOLS, s);
 
 /** Chosen in the app: a style, 'keine' = use Laufwerk without AI, null = nothing chosen yet */
-export const chosenAi = (): string | null => readJson<{ style: string }>(sharedPath('ki.json'))?.style ?? null;
+export const chosenAi = (): string | null => choice()?.style ?? null;
+/** Without model and effort the default of the tool */
+export type Choice = { style: string; model?: string; effort?: string };
+export const choice = (): Choice | null => readJson<Choice>(sharedPath('ki.json'));
 
 // ---------------------------------------------------------------- programs
 /** Apps started from the Finder do not know the PATH of the terminal, where the tools are installed */
@@ -51,13 +54,13 @@ export function command(bin: string, args: string[]) {
   return { bin: js ? process.execPath : bin, args: js ? [bin, ...args] : args, env };
 }
 
-function run(bin: string, args: string[], o: { onText?: (all: string) => void; signal?: AbortSignal; timeout?: number; env?: Record<string, string> } = {}): Promise<{ code: number | null; out: string }> {
+function run(bin: string, args: string[], o: { onText?: (all: string) => void; signal?: AbortSignal; timeout?: number; env?: Record<string, string> } = {}): Promise<{ code: number | null; out: string; stdout: string }> {
   return new Promise((resolve, reject) => {
     const c = command(bin, args);
     const p = spawn(c.bin, c.args, { cwd: os.homedir(), windowsHide: true, signal: o.signal, timeout: o.timeout, env: { ...c.env, ...o.env } });
     let out = ''; const add = (d: Buffer) => { out += String(d).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''); o.onText?.(out); };
-    p.stdout.on('data', add); p.stderr.on('data', add);
-    p.on('error', reject); p.on('close', code => resolve({ code, out })); // stdin stays open: the sign-in would end on a closed one
+    let stdout = ''; p.stdout.on('data', d => { stdout += d; add(d); }); p.stderr.on('data', add);
+    p.on('error', reject); p.on('close', code => resolve({ code, out, stdout })); // stdin stays open: the sign-in would end on a closed one
   });
 }
 export async function ready(style: Style): Promise<boolean> {
@@ -82,11 +85,11 @@ export async function login(style: Style, onUrl: (url: string) => void, signal?:
 // ---------------------------------------------------------------- setup in the background, the page asks for the state
 type Job = { style: Style; step: 'pruefen' | 'installieren' | 'anmelden'; url: string; error: string; manual: string[] };
 // on globalThis: Next may load this module more than once
-const G = globalThis as unknown as { laufwerkKi?: { job: Job; stop: AbortController } };
+const G = globalThis as unknown as { laufwerkKi?: { job: Job; stop: AbortController }; laufwerkModelle?: { t: number; list: Model[] } };
 
 export const aiJob = (): Job | null => G.laufwerkKi?.job ?? null;
-export function cancelAi() { G.laufwerkKi?.stop.abort(); delete G.laufwerkKi; }
-const choose = (style: string) => writeJson(sharedPath('ki.json'), { style });
+export function cancelAi() { delete G.laufwerkModelle; G.laufwerkKi?.stop.abort(); delete G.laufwerkKi; }
+const choose = (style: string, more: Partial<Choice> = {}) => writeJson(sharedPath('ki.json'), { style, ...more });
 export function useNoAi() { cancelAi(); choose('keine'); }
 /** Selects an AI; installs its program and signs in when needed. The choice is stored once everything works */
 export async function setUpAi(style: Style) {
@@ -99,4 +102,36 @@ export async function setUpAi(style: Style) {
     if (stop.signal.aborted) return;
     choose(style); delete G.laufwerkKi;
   } catch (e: any) { if (!stop.signal.aborted) { job.error = e.message; job.manual = manual(style); } }
+}
+
+// ---------------------------------------------------------------- model and reasoning level, chosen in the chat
+export type Model = { id: string; name: string; efforts: string[] };
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** Codex names its models itself: the list depends on version and account */
+async function codexModels(): Promise<Model[]> {
+  const { stdout } = await run(toolPath('codex-cli'), ['debug', 'models'], { timeout: 30_000 });
+  const all: any[] = JSON.parse(stdout).models;
+  const list = all.filter(m => m.visibility === 'list' && !m.upgrade).sort((a, b) => a.priority - b.priority)
+    .map(m => ({ id: String(m.slug), name: String(m.display_name || m.slug), efforts: EFFORTS.filter(e => m.supported_reasoning_levels?.some((l: any) => l.effort === e)) }));
+  return [{ id: '', name: 'Standard', efforts: EFFORTS.filter(e => list.every(m => m.efforts.includes(e))) }, ...list];
+}
+/** Lines of `agy models`: name for --model, then the title; the thinking level is part of both, so there is no choice of its own */
+async function geminiModels(): Promise<Model[]> {
+  const { stdout } = await run(toolPath('gemini-cli'), ['models'], { timeout: 30_000 });
+  return [{ id: '', name: 'Standard', efforts: [] }, ...[...stdout.matchAll(/^\s*([a-z][\w.-]+)\s{2,}(\S.*?)\s*$/gm)].map(m => ({ id: m[1], name: m[2], efforts: [] }))];
+}
+/** What the connected AI offers; the first entry is used until something is chosen */
+export async function models(style: string): Promise<Model[]> {
+  if (style === 'claude-cli') return [['', 'Sonnet'], ['opus', 'Opus'], ['haiku', 'Haiku']].map(([id, name]) => ({ id, name, efforts: EFFORTS }));
+  if (style !== 'codex-cli' && style !== 'gemini-cli') return [];
+  const old = G.laufwerkModelle;
+  if (old && Date.now() - old.t < 6 * 3600_000) return old.list;
+  const list = await (style === 'codex-cli' ? codexModels() : geminiModels());
+  G.laufwerkModelle = { t: Date.now(), list };
+  return list;
+}
+export async function setModel(style: string, model: unknown, effort: unknown) {
+  const m = (await models(style)).find(x => x.id === model);
+  if (!m || (effort !== '' && !m.efforts.includes(String(effort)))) throw new Error('Dieses Modell gibt es hier nicht');
+  choose(style, { model: m.id, effort: String(effort) });
 }

@@ -35,9 +35,9 @@ Weil es keine Anmeldung gibt, MUST Laufwerk Anfragen nur über `localhost` bzw. 
 - **THEN** lehnt das System sie ab
 
 ### Requirement: Datenquelle verbinden
-Der Nutzer MUST seine Datenquelle verbinden können; wie das geschieht, regelt die Fähigkeit `datenquelle-intervals`. Ohne Verbindung MUST er Dateien (FIT, GPX, CSV) importieren können.
+Der Nutzer MUST seine Datenquelle verbinden können; wie das geschieht, regelt die Fähigkeit `datenquelle-intervals`. Einen Import einzelner Dateien (FIT, GPX, CSV) MUST die Oberfläche nicht anbieten.
 
 #### Scenario: Ohne Verbindung
 - **GIVEN** es ist keine Datenquelle verbunden
-- **WHEN** der Nutzer FIT-, GPX- oder CSV-Dateien importiert
-- **THEN** erscheinen die Aktivitäten in seinem Laufwerk
+- **WHEN** der Nutzer die Einstellungen öffnet
+- **THEN** kann er Intervals.icu verbinden und sieht keinen Dateiimport

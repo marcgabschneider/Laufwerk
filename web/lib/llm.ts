@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { chosenAi, command, toolPath } from './ki';
+import { choice, chosenAi, command, toolPath } from './ki';
 /*
  * KI-Anbindung im Hintergrund (Server). In der App gewählt (siehe ki.ts) oder über LLM_API_STYLE in der .env:
  *  - LLM_API_STYLE=openai     Chat Completions  (OpenAI, Claude über https://api.anthropic.com/v1/,
@@ -14,29 +14,29 @@ import { chosenAi, command, toolPath } from './ki';
  *                             LLM_MODEL leer = Empfehlung von Codex, CODEX_BIN optional.
  *  - LLM_API_STYLE=gemini-cli Antigravity-Kommandozeile von Google (`agy`) mit dem angemeldeten Google-Konto, kein API-Schlüssel nötig.
  *                             LLM_MODEL leer = Empfehlung von Google, AGY_BIN optional.
- *  - LLM_API_STYLE=gemini-cli Antigravity-Kommandozeile (`agy`) mit dem angemeldeten Google-Konto, kein API-Schlüssel nötig.
- *                             LLM_MODEL leer = Empfehlung von Google, AGY_BIN optional.
  * Intern wird das Anthropic-Blockformat (text / tool_use / tool_result) verwendet.
  */
 export type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: any } | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean };
 export type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
 export type Tool = { name: string; description: string; input_schema: any };
-export type ChatReq = { system: string; messages: Msg[]; tools?: Tool[]; maxTokens: number; json: boolean; quick?: boolean; web?: boolean; onText?: (soFar: string) => void };
+export type ChatReq = { system: string; messages: Msg[]; tools?: Tool[]; maxTokens: number; json: boolean; quick?: boolean; web?: boolean; effort?: string; onText?: (soFar: string) => void };
 export type ChatRes = { content: Block[]; stop_reason: 'end_turn' | 'tool_use' | 'max_tokens' };
 
 export class LlmError extends Error { constructor(msg: string, public status = 502) { super(msg); } }
 
 export function llmConfig() {
+  const picked = choice(), effort = picked?.effort || '';
   const fromEnv = (process.env.LLM_API_STYLE || 'openai').toLowerCase(), raw = chosenAi() ?? fromEnv;
   // model, address and key of the .env belong to the AI chosen there; „keine“ ends up without any of them
   const env = raw === fromEnv ? process.env : {} as NodeJS.ProcessEnv;
-  if (raw === 'claude-cli' || raw === 'codex-cli' || raw === 'gemini-cli') return { style: raw, base: raw, key: '', model: env.LLM_MODEL || (raw === 'claude-cli' ? 'sonnet' : ''), quickModel: env.LLM_MODEL_QUICK || '', jsonMode: false, embedBase: '', embedKey: '', embedModel: '' } as const;
+  if (raw === 'claude-cli' || raw === 'codex-cli' || raw === 'gemini-cli') return { style: raw, base: raw, key: '', model: picked?.model || env.LLM_MODEL || (raw === 'claude-cli' ? 'sonnet' : ''), effort, quickModel: env.LLM_MODEL_QUICK || '', jsonMode: false, embedBase: '', embedKey: '', embedModel: '' } as const;
   const style = raw === 'anthropic' ? 'anthropic' : 'openai';
   const base = (env.LLM_BASE_URL || (style === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1')).replace(/\/+$/, '');
   return {
     style, base,
     key: env.LLM_API_KEY || '',
     model: env.LLM_MODEL || '',
+    effort: '',
     quickModel: env.LLM_MODEL_QUICK || '',
     jsonMode: process.env.LLM_JSON_MODE ? process.env.LLM_JSON_MODE === '1' : /api\.openai\.com/.test(base),
     embedBase: (process.env.EMBEDDING_BASE_URL || (style === 'openai' ? base : '')).replace(/\/+$/, ''),
@@ -177,7 +177,7 @@ function cliAnswer(so: any): ChatRes {
   return { content, stop_reason: (so.tool_calls || []).length ? 'tool_use' : 'end_turn' };
 }
 const cliInput = (req: ChatReq) => transcript(req.messages) + (req.json ? '' : '\n\n### Deine Antwort als Coach:');
-const cliTimeout = (req: ChatReq) => req.json ? 600_000 : 240_000;
+const cliTimeout = (req: ChatReq) => (req.json ? 600_000 : 240_000) * (/^(xhigh|max)$/.test(req.effort || '') ? 2 : 1); // thinking takes time
 
 /** The beginning of the answer inside a structured answer that is still being written: {"text":"Hallo, de */
 export function partialText(json: string): string {
@@ -200,7 +200,7 @@ async function chatClaudeCli(model: string, req: ChatReq): Promise<ChatRes> {
   const tools = req.tools || [];
   // these are functions of the app, not tools of the CLI: a direct call ends in "No such tool available" and the coach gives up
   const system = req.system + (tools.length ? appFunctions(tools, 'nach Schema', ' (StructuredOutput)') : '');
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, '--tools', req.web ? 'WebSearch,WebFetch' : '', ...(req.web ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--system-prompt', system,
+  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, ...(req.effort ? ['--effort', req.effort] : []), '--tools', req.web ? 'WebSearch,WebFetch' : '', ...(req.web ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--system-prompt', system,
     '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands'];
   if (tools.length) args.push('--json-schema', TOOL_SCHEMA);
   const { out, err } = await runCli('Claude', toolPath('claude-cli'), () => args, cliInput(req), cliTimeout(req), {}, undefined, req.onText && claudeLive(!!tools.length, req.onText));
@@ -217,14 +217,15 @@ const STRICT_SCHEMA = JSON.stringify({ type: 'object', additionalProperties: fal
 // An unknown name makes Codex stop with an error, so a version without a switch never runs unprotected.
 const CODEX_OFF = ['shell_tool', 'view_image', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'hooks', 'tool_suggest', 'goals', 'sleep_tool'];
 
+// Its own defaults suit a coding agent, the least thinking and the shortest answers: set here for a coach, more for plans
 async function chatCodexCli(model: string, req: ChatReq): Promise<ChatRes> {
   const tools = req.tools || [];
   const args = (dir: string) => ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only', '--no-subagents', ...CODEX_OFF.flatMap(f => ['--disable', f]),
     ...(model ? ['--model', model] : []), ...(tools.length ? ['--output-schema', path.join(dir, 'schema.json')] : []),
     ...[`model_instructions_file=${JSON.stringify(path.join(dir, 'system.md'))}`, `web_search="${req.web ? 'live' : 'disabled'}"`, 'approval_policy="never"',
-      'skills.include_instructions=false', 'include_environment_context=false', 'include_permissions_instructions=false'].flatMap(c => ['-c', c]), '-'];
+      `model_reasoning_effort="${req.effort || (req.quick ? 'low' : req.json ? 'high' : 'medium')}"`, 'model_verbosity="medium"', 'skills.include_instructions=false', 'include_environment_context=false', 'include_permissions_instructions=false'].flatMap(c => ['-c', c]), '-'];
   const { out, err } = await runCli('Codex', toolPath('codex-cli'), args, cliInput(req), cliTimeout(req),
-    { 'system.md': req.system + (tools.length ? appFunctions(tools, 'als JSON-Text nach Schema') : ''), 'schema.json': STRICT_SCHEMA });
+    { 'system.md': req.system + (tools.length ? appFunctions(tools, 'als JSON-Text nach Schema') : '') + '\n\nDer Athlet sieht nur deine abschließende Antwort: Alles Wichtige und jede Rückfrage gehört dort hinein, nicht in Zwischenmeldungen oder Nachrichten-Tools.', 'schema.json': STRICT_SCHEMA });
   const events = out.split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
   const text = events.filter(e => e.type === 'item.completed' && e.item?.type === 'agent_message').pop()?.item.text;
   if (text == null || !events.some(e => e.type === 'turn.completed')) {
@@ -264,6 +265,7 @@ export async function chat(req: ChatReq): Promise<ChatRes> {
   const c = llmConfig();
   if (!llmReady()) throw new LlmError('Keine KI verbunden: unter Einstellungen → KI auswählen', 400);
   const model = req.quick && c.quickModel ? c.quickModel : c.model;
+  req = { ...req, effort: req.quick ? '' : c.effort }; // small questions in between stay quick
   if (c.style === 'claude-cli') return chatClaudeCli(model, req);
   if (c.style === 'codex-cli') return chatCodexCli(model, req);
   if (c.style === 'gemini-cli') return chatGeminiCli(model, req);

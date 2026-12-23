@@ -31,3 +31,10 @@ Mit Claude Code MUST der Text der Antwort erscheinen, während er entsteht. Geda
 - **GIVEN** die KI ist Claude Code
 - **WHEN** der Coach eine lange Antwort schreibt
 - **THEN** liest der Nutzer den Anfang, bevor die Antwort fertig ist
+
+### Requirement: Modell und Denkstufe
+Der Nutzer MUST im Chat Modell und Denkstufe der verbundenen KI wählen können, soweit sie das anbietet. Die Wahl MUST auch für Trainingspläne gelten und gespeichert bleiben.
+
+#### Scenario: Anderes Modell
+- **WHEN** der Nutzer im Chat ein anderes Modell wählt
+- **THEN** antwortet die KI ab der nächsten Nachricht damit, auch nach einem Neustart

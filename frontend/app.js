@@ -48,9 +48,9 @@ function otherDevice() {
   loadAgain();
 }
 /** back to this window: show what another device changed, unless something is being written here */
+const idle = () => S.booted && !START && !reloading && !S.coachBusy && !S.aiBusy && !SHEET && !CK && !($('#c-input') || {}).value
+  && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName) && !Object.values(writeQueue).some(q => q.running || q.pending);
 async function catchUp() {
-  const idle = () => S.booted && !START && !reloading && !S.coachBusy && !S.aiBusy && !SHEET && !CK && !($('#c-input') || {}).value
-    && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName) && !Object.values(writeQueue).some(q => q.running || q.pending);
   if (idle() && await CAP.db.changed().catch(() => false) && idle()) loadAgain();
 }
 // ------------------------------------------------------------ chats
@@ -976,10 +976,29 @@ function viewCoach() {
     </div>
     <div class="msgs" id="msgs">${msgs || `<div class="msg sys">Noch keine Nachrichten. Starte mit einem Check-in oder einer Frage.</div>`}${S.coachBusy ? '<div class="msg ai" id="ai-live"><span class="spin"></span> denkt nach …</div>' : ''}
       ${S.planUndo && !S.coachBusy ? `<div class="msg sys"><button class="btn" data-act="undo-plan">Änderungen des Coaches rückgängig machen</button></div>` : ''}</div>
-    <div class="composer"><textarea id="c-input" aria-label="Nachricht an den Coach" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
+    ${modelHtml()}<div class="composer"><textarea id="c-input" aria-label="Nachricht an den Coach" placeholder="Nachricht an den Coach …" ${CAP.sample ? '' : 'disabled'}></textarea>
       ${S.coachBusy ? '<button class="btn" data-act="coach-stop">Stopp</button>' : `<button class="btn primary" data-act="coach-send" ${CAP.sample ? '' : 'disabled'}>Senden</button>`}</div>`;
 }
 /** Coach column next to every view. Keeps the draft, the focus and the scroll position; no DOM change when nothing changed */
+let MODELS = []; // what the connected AI offers: [{ id, name, efforts }], see web/lib/ki.ts
+async function loadModels() {
+  const style = srv() && srv().ai && srv().ai.active ? srv().ai.style : '';
+  const list = style ? ((await api('/api/ki?modelle').catch(() => ({}))).models || []) : [];
+  if (style === (srv().ai.active ? srv().ai.style : '')) { MODELS = list; if (S.booted) renderCoach(); }
+}
+const EFFORT = { low: 'niedrig', medium: 'mittel', high: 'hoch', xhigh: 'sehr hoch', max: 'maximal' };
+function modelHtml() {
+  if (!MODELS.length || !CAP.sample) return '';
+  const { model, effort } = srv().ai.picked, m = MODELS.find(x => x.id === model) || MODELS[0], off = S.coachBusy ? 'disabled' : '';
+  return `<div class="ai-pick"><select id="ai-model" aria-label="Modell" title="Modell${m.efforts.length ? '' : ' und Denkstufe'}, auch für Trainingspläne" ${off}>${MODELS.map(x => `<option value="${esc(x.id)}" ${x === m ? 'selected' : ''}>${esc(x.id || x.name !== 'Standard' ? x.name : 'Modell: Standard')}</option>`).join('')}</select>
+      ${m.efforts.length ? `<select id="ai-effort" aria-label="Denkstufe" title="Denkstufe: höher ist gründlicher, dauert länger und verbraucht mehr" ${off}><option value="">Denkstufe: Standard</option>${m.efforts.map(x => `<option value="${x}" ${x === effort ? 'selected' : ''}>Denkstufe: ${EFFORT[x]}</option>`).join('')}</select>` : ''}</div>`;
+}
+async function pickModel(el) {
+  const old = srv().ai.picked, model = el.id === 'ai-model' ? el.value : old.model, m = MODELS.find(x => x.id === model) || MODELS[0];
+  const effort = el.id === 'ai-effort' ? el.value : m.efforts.includes(old.effort) ? old.effort : '';
+  srv().ai.picked = { model, effort }; renderCoach();
+  try { await api('/api/ki', send({ model, effort })); } catch (e) { srv().ai.picked = old; renderCoach(); toast(e.message); }
+}
 let coachHtml = '';
 function renderCoach() {
   renderCoachSize();
@@ -1067,6 +1086,7 @@ async function api(url, init) {
   if (!r.ok) throw new Error(j.error || 'Fehler ' + r.status);
   return j;
 }
+const send = body => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 async function planWritten() { for (const q of [writeQueue.plan, writeQueue.einheiten]) while (q && (q.running || q.pending)) await (q.running || new Promise(r => setTimeout(r, 50))); }
 function intervalsTools() {
   return [
@@ -1142,30 +1162,24 @@ function profileFields(pre) {
 }
 function viewDaten() {
   const p = S.profile, acts = S.activities.slice().reverse();
-  const runs = S.activities.filter(a => a.sport === 'run');
   const paceVal = v => v ? E.fmtPace(v) : '';
   const G = S.garmin || {};
   const fixed = v => v ? ' disabled' : '';
   const opt = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`;
   const distOpts = cur => `${opt('5k', '5 km', cur)}${opt('10k', '10 km', cur)}${opt('hm', 'Halbmarathon', cur)}${opt('m', 'Marathon', cur)}${opt('custom', 'Andere', cur)}`;
   const { measuredMax, ageMax } = maxHrHints();
-  const bmi = p.heightCm && p.weightKg ? p.weightKg / Math.pow(p.heightCm / 100, 2) : null;
   return `<section class="card stack" style="gap:12px"><div><span class="eyebrow">Einstellungen</span><h2>Nutzerprofil</h2></div>
     ${profileFields('p')}
     <div class="small muted stack" style="gap:2px">
       ${measuredMax && !G.maxHr ? `<span>Höchste gemessene HF in deinen Aktivitäten: <b class="mono">${measuredMax}</b> (gemessen; die echte Max-HF kann höher liegen).</span>` : ''}
       ${ageMax && !G.maxHr ? `<span>Altersformel (Tanaka): <b class="mono">${ageMax}</b> (geschätzt, Streuung ±10 Schläge).</span>` : ''}
-      ${bmi ? `<span>BMI: <b class="mono">${fmtNum(bmi, 1)}</b> (berechnet).</span>` : ''}
       ${G.restHr ? '' : '<span>Ruhepuls und Gewicht liefert die Datenquelle nicht – bitte selbst eintragen.</span>'}
     </div>
   </section>
 
   <section class="card stack" style="gap:12px"><h3>KI</h3>${kiHtml()}</section>
   ${connectionsHtml()}
-  <section class="card stack" style="gap:14px"><h3>Dateien importieren</h3>
-    <label class="drop" id="drop" for="imp-file"><b>Dateien hierher ziehen oder auswählen</b><span class="small muted">.csv (Strava, Garmin) · .fit · .gpx</span><input type="file" id="imp-file" multiple accept=".csv,.fit,.gpx,text/csv" hidden><span class="btn dark">Dateien wählen</span></label>
-    ${S.activities.length ? `<p class="small muted">${S.activities.length} Aktivitäten · ${runs.length} Läufe</p>` : ''}
-  </section>
+  ${umzugHtml()}
 
   <div class="grid g2">
   <section class="card stack" style="gap:12px"><div><span class="eyebrow">Physiologie</span><h3>Schwellen</h3></div>
@@ -1241,7 +1255,7 @@ async function reloadFromServer() { await loadStored(); derive(); render(); }
 const KIS = [
   { style: 'codex-cli', name: 'ChatGPT', with: 'mit deinem ChatGPT-Konto', logo: '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>' },
   { style: 'claude-cli', name: 'Claude', with: 'mit deinem Claude-Abo', logo: '<svg viewBox="0 0 24 24" fill="#D97757" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg>' },
-  { style: 'gemini-cli', name: 'Gemini', with: 'mit deinem Google-Konto, ab 18 Jahren', logo: '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><path id="gem" d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"/><linearGradient gradientUnits="userSpaceOnUse" id="gem1" x1="7" x2="11" y1="15.5" y2="12"><stop stop-color="#08B962"/><stop offset="1" stop-color="#08B962" stop-opacity="0"/></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="gem2" x1="8" x2="11.5" y1="5.5" y2="11"><stop stop-color="#F94543"/><stop offset="1" stop-color="#F94543" stop-opacity="0"/></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="gem3" x1="3.5" x2="17.5" y1="13.5" y2="12"><stop stop-color="#FABC12"/><stop offset=".46" stop-color="#FABC12" stop-opacity="0"/></linearGradient></defs><use href="#gem" fill="#3186FF"/><use href="#gem" fill="url(#gem1)"/><use href="#gem" fill="url(#gem2)"/><use href="#gem" fill="url(#gem3)"/></svg>' }
+  { style: 'gemini-cli', name: 'Gemini', with: 'mit deinem Google-Konto', logo: '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><path id="gem" d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"/><linearGradient gradientUnits="userSpaceOnUse" id="gem1" x1="7" x2="11" y1="15.5" y2="12"><stop stop-color="#08B962"/><stop offset="1" stop-color="#08B962" stop-opacity="0"/></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="gem2" x1="8" x2="11.5" y1="5.5" y2="11"><stop stop-color="#F94543"/><stop offset="1" stop-color="#F94543" stop-opacity="0"/></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="gem3" x1="3.5" x2="17.5" y1="13.5" y2="12"><stop stop-color="#FABC12"/><stop offset=".46" stop-color="#FABC12" stop-opacity="0"/></linearGradient></defs><use href="#gem" fill="#3186FF"/><use href="#gem" fill="url(#gem1)"/><use href="#gem" fill="url(#gem2)"/><use href="#gem" fill="url(#gem3)"/></svg>' }
 ];
 const KI = { job: null, run: 0 }; // job: state of the setup on the server, see web/lib/ki.ts
 function kiHtml() {
@@ -1261,9 +1275,9 @@ function kiHtml() {
     <p class="small muted">Die Anmeldung läuft auf der Seite des Anbieters, dein Passwort bekommt Laufwerk nicht. Fehlt das offizielle Programm dafür (Codex, Claude Code oder Antigravity CLI), installiert Laufwerk es.</p>
     ${START ? '<div class="row"><button class="btn" data-act="ki-none">Ohne KI nutzen oder später einrichten</button></div>' : ai.active ? '<div class="row"><button class="btn ghost" data-act="ki-none">KI trennen</button></div>' : ''}`;
 }
-async function kiSend(style) { return (await api('/api/ki', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ style }) })).job; }
+async function kiSend(style) { return (await api('/api/ki', send({ style }))).job; }
 async function kiChanged() {
-  await refreshMe(); CAP.sample = await window.claude.use('sample'); CAP.tools = !!CAP.sample;
+  await refreshMe(); CAP.sample = await window.claude.use('sample'); CAP.tools = !!CAP.sample; loadModels();
   if (START && START.step === 1) startIntervals(); else render();
 }
 async function kiPick(style) {
@@ -1274,11 +1288,13 @@ async function kiPick(style) {
     while (job && !job.error) {
       await new Promise(r => setTimeout(r, 700));
       if (run !== KI.run) return; // cancelled
-      job = (await api('/api/ki')).job;
+      try { job = (await api('/api/ki')).job; } catch (e) { if (e instanceof TypeError) continue; throw e; }
       if (run !== KI.run) return;
       if (job && JSON.stringify(job) !== JSON.stringify(KI.job)) { KI.job = job; render(); }
     }
     if (job) { KI.job = job; render(); return; }
+    await refreshMe(); if (run !== KI.run) return;
+    if (srv().ai.style !== style) throw new Error('Die Anmeldung wurde unterbrochen. Bitte noch einmal starten.');
     KI.job = null; await kiChanged(); toast(`${name} ist verbunden`);
   } catch (e) { if (run === KI.run) { KI.job = { style, error: e.message, manual: [] }; render(); } }
 }
@@ -1316,18 +1332,31 @@ function renderStart() {
   ];
   $('#start').innerHTML = `<div class="start-in">${BRAND}<div class="stack" style="gap:6px;justify-items:center;text-align:center"><h1>Willkommen bei Laufwerk</h1><p class="ink2">In drei Schritten bist du startklar.</p></div>
     <ol class="start-steps">${steps.map(([title, text, body], i) => { const st = i + 1 < n ? 'done' : i + 1 > n ? 'later' : 'now';
-      return `<li class="card start-step ${st}"${st === 'now' ? ' aria-current="step"' : ''}><span class="start-n">${i + 1}</span><h2>${title}</h2>${st === 'now' ? body() : `<p class="small">${st === 'later' ? text : [srv().ai.active, srv().connections.quelle][i] ? 'Erledigt' : 'Übersprungen, geht später in den Einstellungen'}</p>`}</li>`; }).join('')}</ol></div>`;
+      return `<li class="card start-step ${st}"${st === 'now' ? ' aria-current="step"' : ''}><span class="start-n">${i + 1}</span><h2>${title}</h2>${st === 'now' ? body() : `<p class="small">${st === 'later' ? text : [srv().ai.active, srv().connections.quelle][i] ? 'Erledigt' : 'Übersprungen, geht später in den Einstellungen'}</p>`}</li>`; }).join('')}</ol>
+    <p class="small ink2" style="text-align:center">Du nutzt Laufwerk schon auf einem anderen Gerät? <label class="btn small">Umzugsdatei übernehmen<input class="off" type="file" id="mv-file" accept=".laufwerk"></label><br>Die Datei bekommst du dort unter Einstellungen → Umzug.</p></div>`;
   const f = $('#start .now input, #start .now button'); if (f && n > 1) f.focus({ preventScroll: true });
 }
 const BRAND = '<div class="brand"><span class="lane" aria-hidden="true"></span><b>Laufwerk</b></div>';
+/** The three bars of the logo and the runner who knocks them over */
+function runAnim() {
+  const leg = c => `<g class="bein ${c}"><path d="M25 42v15"/><g class="wade"><path d="M25 57v13h5"/></g></g>`, arm = c => `<g class="arm ${c}"><path d="M31 22l-1 11 9 5"/></g>`;
+  return `<div class="start-bars" aria-hidden="true"><i></i><i></i><i></i><div class="start-run"><svg viewBox="0 0 54 72">${leg('gegen')}${arm('')}<circle cx="37" cy="8" r="7"/><path d="M32 21l-7 21"/>${leg('')}${arm('gegen')}</svg></div></div>`;
+}
 function startDone() {
   document.activeElement.blur(); // a half-typed field still saves
   S.profile.start = 'fertig'; save('profile');
-  const leg = c => `<g class="bein ${c}"><path d="M25 42v15"/><g class="wade"><path d="M25 57v13h5"/></g></g>`, arm = c => `<g class="arm ${c}"><path d="M31 22l-1 11 9 5"/></g>`;
-  $('#start').innerHTML = `<div class="start-go" role="status"><div class="start-bars" aria-hidden="true"><i></i><i></i><i></i><div class="start-run"><svg viewBox="0 0 54 72">${leg('gegen')}${arm('')}<circle cx="37" cy="8" r="7"/><path d="M32 21l-7 21"/>${leg('')}${arm('gegen')}</svg></div></div><h2>${S.profile.name ? `Los geht’s, ${esc(S.profile.name)}` : 'Los geht’s'}</h2></div>`;
+  $('#start').innerHTML = `<div class="start-go" role="status">${runAnim()}<h2>${S.profile.name ? `Los geht’s, ${esc(S.profile.name)}` : 'Los geht’s'}</h2></div>`;
   setTimeout(() => { S.tab = 'heute'; closeStart(true); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 1200 : 3500);
 }
 /** Shows the normal interface; until then it is covered and not reachable by keyboard */
+/** Click on the logo: the runner once more, in front of the open page */
+function playRun() {
+  if ($('#lauf')) return;
+  const el = document.createElement('div'); el.id = 'lauf'; el.className = 'lauf'; el.innerHTML = runAnim();
+  const end = () => { document.removeEventListener('keydown', esc); el.classList.add('weg'); setTimeout(() => el.remove(), 450); }, esc = e => { if (e.key === 'Escape') { e.stopPropagation(); end(); } };
+  el.onclick = end; document.addEventListener('keydown', esc, true); document.body.append(el);
+  setTimeout(end, matchMedia('(prefers-reduced-motion: reduce)').matches ? 1200 : 3300);
+}
 function closeStart(fade) {
   const el = $('#start'); START = null; $$('.top,.shell,#coach-fab').forEach(x => { x.inert = false; });
   render(); window.scrollTo(0, 0);
@@ -1390,6 +1419,41 @@ async function autoLoad() {
   } catch (e) { toast('Intervals.icu: ' + e.message); }
   finally { GM.busy = false; gmButtons(); }
 }
+// ------------------------------------------------------------ pull down on the phone: new activities, then the whole page again
+let pull = null; // { x, y, d }: where the finger started and how far the circle has come down
+const PULL = 64;
+function showPull(d, run) {
+  const el = $('#ptr'); el.hidden = !d; el.classList.toggle('an', !!run); el.style.transform = `translateY(${d}px) rotate(${run ? 0 : d * 4}deg)`; el.style.opacity = Math.min(1, d / PULL);
+}
+async function pullRefresh() {
+  const busy = () => { showPull(0); toast('Gerade nicht möglich: Es läuft noch etwas, oder im Chat steht eine ungesendete Nachricht.'); };
+  if (!idle() || GM.busy) return busy();
+  showPull(PULL, true); GM.busy = 'down'; gmButtons();
+  let msg = 'Aktualisiert';
+  try {
+    const { connections } = await api('/api/me'); // server not reachable: keep the page
+    if (connections.quelle) {
+      const j = await api('/api/quelle/laden', { method: 'POST' }).catch(e => ({ syncError: e.message }));
+      if (j.added) msg += j.added === 1 ? ' · eine neue Aktivität' : ` · ${j.added} neue Aktivitäten`;
+      if (j.syncError) msg += ' · Intervals.icu: ' + j.syncError;
+    }
+    if (!idle()) return busy();
+    sessionStorage.setItem('lw-neu', msg); loadAgain();
+  } catch { showPull(0); toast('Laufwerk ist gerade nicht erreichbar'); }
+  finally { GM.busy = false; gmButtons(); }
+}
+document.addEventListener('touchstart', e => {
+  const t = e.target;
+  pull = e.touches.length === 1 && window.scrollY <= 0 && $('#ptr').hidden && t.closest('main,.top') && !t.closest('.tabs,input,select,textarea') ? { x: e.touches[0].clientX, y: e.touches[0].clientY, d: 0 } : null;
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!pull) return;
+  const dx = Math.abs(e.touches[0].clientX - pull.x), dy = e.touches[0].clientY - pull.y;
+  if (e.touches.length > 1 || window.scrollY > 0 || (!pull.d && dx > dy)) { pull = null; showPull(0); return; }
+  pull.d = Math.max(0, Math.min(dy / 2, PULL + 16)); showPull(pull.d);
+}, { passive: true });
+document.addEventListener('touchend', () => { const p = pull; pull = null; if (p && p.d) { if (p.d >= PULL) pullRefresh(); else showPull(0); } });
+document.addEventListener('touchcancel', () => { if (pull) { pull = null; showPull(0); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { newDay(); catchUp(); autoLoad(); } });
 const typing = () => { const e = document.activeElement; return !!e && /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && !!e.closest('#main'); };
 /** Midnight passed while Laufwerk is open: every view shows the new day. Waits while something is being filled in */
@@ -1429,19 +1493,36 @@ async function gmSync() {
   } catch (e) { toast('Intervals.icu: ' + (msgs.length ? msgs.join(' · ') + ' · ' : '') + e.message); }
   finally { GM.busy = false; S.syncing = false; gmButtons(); render(); }
 }
-async function handleFiles(files) {
-  const fd = new FormData(); files.forEach(f => fd.append('files', f));
-  S.syncing = true; render();
-  try {
-    const r = await fetch('/api/import', { method: 'POST', body: fd }); const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'Import fehlgeschlagen');
-    S.syncing = false; await reloadFromServer();
-    toast(`${j.added} neue Aktivitäten importiert${j.messages.length ? ' (' + j.messages.join(', ') + ')' : ''}`);
-  } catch (e) { toast(e.message); }
-  S.syncing = false; render();
-}
 
 function distFrom(sel, km) { return sel === 'custom' ? (parseFloat(String(km).replace(',', '.')) || 0) * 1000 : E.DISTANCES[sel]; }
+
+// ------------------------------------------------------------ Umzug: alles als eine Datei auf ein anderes Gerät
+function umzugHtml() {
+  return `<section class="card stack" style="gap:12px"><h3>Umzug auf ein anderes Gerät</h3>
+    <p class="small ink2">Überträgt dein ganzes Laufwerk: Profil, Trainingsplan, Einheiten, Aktivitäten, Bestzeiten, Check-ins und Chats.</p>
+    <div class="grid g2">
+      <div class="stack"><b>1. Von hier mitnehmen</b><p class="small muted">Speichert alles in einer Datei. Bring sie auf das andere Gerät.</p><div class="row"><button class="btn dark" data-act="mv-out" ${CAP.downloads ? '' : 'disabled'}>Umzugsdatei speichern</button></div></div>
+      <div class="stack"><b>2. Hier übernehmen</b><p class="small muted">Bestehendes Profil importieren.</p><div class="row"><label class="btn">Umzugsdatei auswählen<input class="off" type="file" id="mv-file" accept=".laufwerk"></label></div></div>
+    </div></section>`;
+}
+const allWritten = async () => { for (const q of Object.values(writeQueue)) while (q.running || q.pending) await (q.running || new Promise(r => setTimeout(r, 50))); };
+async function moveOut() {
+  try {
+    await allWritten();
+    const r = await fetch('/api/umzug'); if (!r.ok) throw new Error('Speichern nicht möglich');
+    await CAP.downloads.save({ filename: `laufwerk-${TODAY}.laufwerk`, data: await r.blob() }); toast('Umzugsdatei gespeichert');
+  } catch (e) { toast(e.message || 'Speichern nicht möglich'); }
+}
+async function moveIn(file) {
+  if (!file) return;
+  if ((S.activities.length || plannedDays().length) && !confirm('Alles hier durch den Stand aus der Datei ersetzen? Dein Profil, dein Plan, deine Aktivitäten und Chats auf diesem Gerät werden überschrieben.')) return;
+  try {
+    toast('Wird übernommen …'); await allWritten();
+    const j = await api('/api/umzug', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
+    sessionStorage.setItem('lw-umzug', 'Umzug fertig, alles ist übernommen' + (j.oldWorkoutsLeft ? '. Früher von hier gesendete Workouts bitte in Intervals.icu selbst löschen.' : ''));
+    S.tab = 'heute'; loadAgain();
+  } catch (e) { toast(e.message); }
+}
 
 // ------------------------------------------------------------ render & events
 function render() {
@@ -1457,13 +1538,6 @@ function render() {
     bindChart('bar-tsb', CHART_DATA.fit || [], r => `<b>${esc(fmtDate(r.date))}</b> · Form ${fmtNum(r.tsb)}`, 'bar');
     bindChart('bar-wk', CHART_DATA.wk || [], r => `<b>Woche ab ${esc(fmtDate(r.w.week, { day: '2-digit', month: '2-digit' }))}</b><br>${fmtNum(r.w.km, 1)} km · ${r.w.runs} Läufe · längster ${fmtNum(r.w.longest, 1)} km`, 'bar');
   }
-  if (S.tab === 'daten') bindDrop();
-}
-function bindDrop() {
-  const d = $('#drop'); if (!d) return;
-  d.addEventListener('dragover', e => { e.preventDefault(); d.classList.add('over'); });
-  d.addEventListener('dragleave', () => d.classList.remove('over'));
-  d.addEventListener('drop', e => { e.preventDefault(); d.classList.remove('over'); handleFiles(Array.from(e.dataTransfer.files || [])); });
 }
 
 document.addEventListener('click', e => {
@@ -1566,6 +1640,8 @@ document.addEventListener('click', e => {
     case 'gm-sync': gmSync(); break;
     case 'ki': kiPick(el.dataset.style); break;
     case 'ki-cancel': kiStop(); break;
+    case 'lauf': playRun(); break;
+    case 'mv-out': moveOut(); break;
     case 'ki-none': kiStop(true); break;
     case 'start-skip': START.step = 3; render(); break;
     case 'start-done': startDone(); break;
@@ -1622,7 +1698,8 @@ document.addEventListener('pointerdown', () => { pressed = true; }, true);
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'chat-pick') { if (!S.coachBusy) { S.confirmChatDel = false; openChat(t.value); save('chat'); renderCoach(); scrollChat(); } return; }
-  if (t.id === 'imp-file') { handleFiles(Array.from(t.files || [])); t.value = ''; return; }
+  if (t.id === 'mv-file') { moveIn(t.files[0]); t.value = ''; return; }
+  if (t.id === 'ai-model' || t.id === 'ai-effort') { pickModel(t); return; }
   if (t.dataset.w != null && (t.tagName === 'SELECT' || t.type === 'date' || t.dataset.w === 'target' || t.dataset.w === 'wish')) afterClick(render);
   if (t.dataset.s != null && SHEET && (t.dataset.s === 'dsl' || t.dataset.s === 'moveTo' || t.dataset.s === 'type')) afterClick(renderSheet);
   if ((t.dataset.ef != null || t.dataset.hi != null) && t.tagName === 'SELECT') afterClick(render);
@@ -1655,8 +1732,13 @@ $$('.tab').forEach(t => t.addEventListener('keydown', e => {
   derive();
   initCapabilities().then(loadStored).then(() => {
     derive(); S.booted = true;
+    const moved = sessionStorage.getItem('lw-umzug'); sessionStorage.removeItem('lw-umzug');
+    if (moved && !(srv().ai.chosen && srv().connections.quelle)) { S.profile.start = 'offen'; save('profile'); } // credentials do not move along: the start screen asks for them
+    if (moved) toast(moved);
     if (startNeeded()) openStart(); else { closeStart(); if (hash === 'coach') openCoach(); autoLoad(); }
+    loadModels();
     setSync('synchronisiert');
+    const fresh = sessionStorage.getItem('lw-neu'); sessionStorage.removeItem('lw-neu'); if (fresh) toast(fresh);
   }).catch(err => { console.warn(err); closeStart(); setSync('Server nicht erreichbar'); toast('Laufwerk-Server nicht erreichbar – Seite neu laden, wenn er läuft.'); });
 })();
 

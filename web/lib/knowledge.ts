@@ -58,9 +58,8 @@ export function rebuildKnowledge() {
   // Nutzerprofil: Angaben des Athleten (Einstellungen) + gemessene Werte aus den Aktivitäten
   const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'], AV: any = { none: 'keine Zeit', little: 'wenig (eher kürzere Einheiten)', much: 'viel' };
   const measuredMax = acts.reduce((mx, a) => (a.maxHr || 0) > mx ? (a.maxHr as number) : mx, 0);
-  const bmi = profile.heightCm && profile.weightKg ? profile.weightKg / Math.pow(profile.heightCm / 100, 2) : null;
   form += '## Nutzerprofil\n\n'
-    + `- Name: ${profile.name || '–'}\n- Alter: ${profile.age ? profile.age + ' Jahre' : 'unbekannt'}\n- Größe: ${profile.heightCm ? profile.heightCm + ' cm' : 'unbekannt'}, Gewicht: ${profile.weightKg ? profile.weightKg + ' kg' : 'unbekannt'}${bmi ? `, BMI ${f1(bmi, 1)} (berechnet)` : ''}\n`
+    + `- Name: ${profile.name || '–'}\n- Alter: ${profile.age ? profile.age + ' Jahre' : 'unbekannt'}\n- Größe: ${profile.heightCm ? profile.heightCm + ' cm' : 'unbekannt'}, Gewicht: ${profile.weightKg ? profile.weightKg + ' kg' : 'unbekannt'}\n`
     + `- Max-HF: ${garmin?.maxHr ? garmin.maxHr + ` (${src})` : profile.maxHR ? profile.maxHR + ' (Angabe)' : 'nicht angegeben'}${measuredMax ? `; höchster gemessener Wert in den Aktivitäten: ${measuredMax}` : ''}${profile.age ? `; Altersformel Tanaka: ${Math.round(208 - 0.7 * profile.age)} (geschätzt)` : ''}\n`
     + `- Ruhe-HF: ${garmin?.restHr ? garmin.restHr + ` (${src})` : profile.restHR ? profile.restHR + ' (Angabe)' : 'unbekannt'}\n`
     + `- Lauftage/Woche: ${profile.daysPerWeek || 'nicht festgelegt'}, bevorzugter Tag für den langen Lauf: ${DOW[profile.longRunDay ?? 6]}\n`

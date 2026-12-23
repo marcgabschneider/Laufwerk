@@ -32,6 +32,7 @@
 }
 *{box-sizing:border-box}
 html,body{height:100%}
+html{overscroll-behavior-y:contain} /* Android's own pull to refresh would come on top of ours */
 body{background:var(--ground);color:var(--ink);font:15px/1.5 var(--body);-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 .num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
@@ -46,9 +47,12 @@ a{color:var(--s1)}
 .top{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--ground);border-bottom:1px solid var(--line)}
 .top-in{padding:10px 20px;display:flex;align-items:center;gap:16px}
 .brand{display:flex;align-items:baseline;gap:10px}
+.top .brand{appearance:none;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}.top .brand:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
+.lauf{position:fixed;inset:0;z-index:60;overflow:hidden;display:grid;place-content:center;background:color-mix(in srgb,var(--ground) 55%,transparent);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);animation:auf .25s;transition:opacity .45s}
+.lauf.weg{opacity:0;pointer-events:none}
+@keyframes auf{from{opacity:0}}
 .brand b{font-family:var(--display);font-weight:700;font-size:1.6rem;letter-spacing:.01em}
 .brand .lane{display:inline-block;width:22px;height:14px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--accent) 0 5px,transparent 5px 8px)}
-.brand small{color:var(--muted);font-size:.85rem}
 .tabs{display:flex;gap:4px;margin-left:auto}
 .tab{appearance:none;border:0;background:transparent;padding:8px 14px;border-radius:8px;font-family:var(--display);font-weight:600;font-size:1.02rem;letter-spacing:.02em;color:var(--ink-2);cursor:pointer}
 .tab[aria-selected="true"]{background:var(--ink);color:var(--ground)}
@@ -63,7 +67,6 @@ main p{max-width:100ch}
 @media (max-width:760px){
   .tabs{position:fixed;left:0;right:0;bottom:0;margin:0;justify-content:space-around;background:var(--surface);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));z-index:30}
   .tab{flex:1;padding:10px 4px;font-size:.98rem}
-  .brand small{display:none}
   .top-in{padding-inline:16px}
 }
 
@@ -296,6 +299,7 @@ button.ev.done:hover{filter:brightness(.96)}
 .msg blockquote{margin:0;margin-top:.55em;padding-left:10px;border-left:3px solid var(--line-strong);color:var(--ink-2)}
 .msg hr{border:0;border-top:1px solid var(--line)}
 .composer{display:flex;gap:8px;align-items:flex-end;padding:10px 16px;border-top:1px solid var(--line)}
+.ai-pick{display:flex;gap:8px;padding:10px 16px 0;border-top:1px solid var(--line)}.ai-pick+.composer{border-top:0}.ai-pick select{flex:1 1 0;min-width:0;width:auto}
 .composer textarea{min-height:44px;max-height:160px}
 .sliders{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
 .slider{display:grid;gap:4px;font-size:.85rem}
@@ -304,12 +308,11 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{appearance:none;border:1px solid var(--line-strong);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:.85rem;cursor:pointer}
 .chip:hover{border-color:var(--accent)}
+.ptr{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) - 8px);margin-left:-20px;width:40px;height:40px;display:grid;place-items:center;border-radius:50%;background:var(--surface);border:1px solid var(--line-strong);box-shadow:0 4px 14px rgb(0 0 0/.18);z-index:35;pointer-events:none}.ptr[hidden]{display:none}.ptr:not(.an) .spin{animation:none}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--ground);padding:10px 16px;border-radius:8px;z-index:60;font-size:.9rem;max-width:calc(100% - 32px)}
 .note{border-left:3px solid var(--line-strong);padding:4px 0 4px 10px;font-size:.92rem}
 .note.warn{border-color:var(--warn)}
 .note.info{border-color:var(--s1)}
-.drop{border:1.5px dashed var(--line-strong);border-radius:var(--r);padding:18px;text-align:center;display:grid;gap:8px;justify-items:center}
-.drop.over{border-color:var(--accent);background:var(--accent-soft)}
 .spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;display:inline-block}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (max-width:760px){input,select,textarea{font-size:16px!important}} /* smaller text makes iPhones zoom in while typing */
@@ -357,13 +360,14 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .ki-logo svg{display:block;width:100%;height:100%}
 .note code{white-space:pre-wrap;overflow-wrap:anywhere}
 details summary{cursor:pointer;font-weight:600}
+label.btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}.off{position:absolute;opacity:0;width:1px;height:1px}
 .kbd{font-family:var(--mono);font-size:.82rem;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 </style>
 
 <div id="start" class="start"><div class="start-in"><div class="brand"><span class="lane" aria-hidden="true"></span><b>Laufwerk</b></div></div></div>
 <header class="top">
   <div class="top-in">
-    <div class="brand"><span class="lane" aria-hidden="true"></span><b>Laufwerk</b><small id="subtitle">Trainingshub</small></div>
+    <button class="brand" data-act="lauf" title="Lauf!"><span class="lane" aria-hidden="true"></span><b>Laufwerk</b></button>
     <nav class="tabs" role="tablist" aria-label="Bereiche">
       <button class="tab" role="tab" data-tab="heute" aria-selected="true">Übersicht</button>
       <button class="tab" role="tab" data-tab="kalender" aria-selected="false">Kalender</button>
@@ -382,6 +386,7 @@ details summary{cursor:pointer;font-weight:600}
 </div>
 <button class="coach-fab" id="coach-fab" data-act="coach-open" aria-controls="coach" hidden></button>
 <div id="overlay"></div>
+<div class="ptr" id="ptr" role="status" aria-label="Laufwerk wird aktualisiert" hidden><span class="spin"></span></div>
 <div class="toast" id="toast" hidden></div>
 
 <script>/*ENGINE*/</script>

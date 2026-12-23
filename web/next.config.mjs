@@ -6,6 +6,7 @@ const nextConfig = {
   outputFileTracingIncludes: { '/**': ['./lib/ui/**', './prompts/**'] },
   // never pack personal data or keys; sharp is only for image optimisation, which Laufwerk does not use
   outputFileTracingExcludes: { '/**': ['./data/**', './.env*', './test/**', './node_modules/sharp/**', './node_modules/@img/**', './node_modules/typescript/**'] },
+  images: { unoptimized: true }, // unused; closes the address that converts pictures
   ...(desktop ? { output: 'standalone', distDir: '.next-desktop' } : {}),
 };
 export default nextConfig;

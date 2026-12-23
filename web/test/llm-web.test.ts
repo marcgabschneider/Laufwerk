@@ -67,7 +67,7 @@ test('codex-cli: no commands or files, functions through the answer, readable er
 
   env({ LLM_API_STYLE: 'codex-cli', LLM_MODEL: 'gpt-x' }); fake(say('{"weeks":[]}'));
   assert.equal((await chat(req(false)) as any).content[0].text, '{"weeks":[]}');
-  got = JSON.parse(fs.readFileSync(seen, 'utf8')); assert.ok(got.args.includes('web_search="disabled"') && !got.args.includes('--output-schema')); assert.equal(got.args[got.args.indexOf('--model') + 1], 'gpt-x');
+  got = JSON.parse(fs.readFileSync(seen, 'utf8')); assert.ok(got.args.includes('web_search="disabled"') && got.args.some((x: string) => /^model_reasoning_effort="(low|medium|high)"$/.test(x)) && got.args.includes('model_verbosity="medium"') && !got.args.includes('--output-schema')); assert.equal(got.args[got.args.indexOf('--model') + 1], 'gpt-x');
 
   fake({ err: 'WARNING: x\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.' }); await assert.rejects(chat(req(false)), /nicht angemeldet.*Einstellungen/);
   fake({ err: 'Error: Unknown feature flag: view_image' }); await assert.rejects(chat(req(false)), /aktualisieren/);

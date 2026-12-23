@@ -27,7 +27,7 @@ const FIRST_SYNC_FROM = '2010-01-01';
 export class IntervalsError extends Error { constructor(msg: string, public status = 400) { super(msg); } }
 
 type Cred = { athleteId: string; key: string; athlete?: string; name?: string; connectedAt?: string };
-type State = { lastSync?: string; lastUpload?: string; uploaded?: Record<string, { hash: string }> };
+type State = { sender?: string; lastSync?: string; lastUpload?: string; uploaded?: Record<string, { hash: string }> };
 const cred = (): Cred | null => { const c = readJson<Cred>(CRED); return c && c.key ? c : null; };
 const state = (): State => readJson<State>(STATE, {}) || {};
 const saveState = (s: State) => writeJson(STATE, s);
@@ -290,7 +290,9 @@ export function dayToIntervals(day: any, zones: any, rp: number | null) {
   return { date: day.date, name: NAME_PREFIX + String(day.title || 'Lauf'), description: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
 }
 
-const externalId = (date: string) => `lw-${currentUser().slice(0, 12)}-${date}`;
+// marks our workouts in the calendar; moves along with the profile, else every device would send its own copy to the watch
+const sender = () => state().sender || currentUser().slice(0, 12);
+const externalId = (date: string) => `lw-${sender()}-${date}`;
 
 function planDaysAhead() {
   const planDoc = getDoc('plan');
@@ -356,7 +358,7 @@ export async function intervalsCalendar(from: unknown, to: unknown) {
   if (!isDay(from) || !isDay(to) || String(to) < String(from)) throw new IntervalsError('Zeitraum als YYYY-MM-DD angeben, von <= bis');
   if (E.daysBetween(String(from), String(to)) > 366) throw new IntervalsError('Höchstens ein Jahr auf einmal');
   const list = await icu(c, 'GET', `/athlete/{id}/events?oldest=${from}&newest=${to}`);
-  const mine = `lw-${currentUser().slice(0, 12)}-`;
+  const mine = `lw-${sender()}-`;
   return (Array.isArray(list) ? list : []).map((e: any) => ({
     id: e.id, date: String(e.start_date_local || '').slice(0, 10), category: e.category, type: e.type || null, name: e.name || '',
     laufwerk: String(e.external_id || '').startsWith(mine), description: String(e.description || '').slice(0, 300)
@@ -379,4 +381,20 @@ export async function intervalsDeleteEvents(ids: unknown) {
   // letzten Senden aus dem Plan gestrichener Tag bleibt dann in Intervals.icu stehen. Genauer: IDs auf Tage abbilden.
   if (deleted.length) saveState({ ...state(), uploaded: {} });
   return { deleted: deleted.length, errors };
+}
+
+// ---------------------------------------------------------------- Umzug auf ein anderes Gerät (umzug.ts)
+export const sentState = () => ({ sender: sender(), days: Object.keys(state().uploaded || {}) });
+/** Takes over what the other device has sent. Days without a hash are sent again or removed with the next upload.
+ *  Returns false when workouts sent from here before could not be removed */
+export async function adoptSent(from: { sender: string; days: string[] }): Promise<boolean> {
+  const own = sentState(), today = E.isoDate(new Date()), c = cred();
+  let ok = true, days = [...own.days, ...from.days];
+  if (from.sender !== own.sender) {
+    days = from.days;
+    const left = own.days.filter(d => d >= today);
+    if (left.length) ok = !!c && await icu(c, 'PUT', '/athlete/{id}/events/bulk-delete', left.map(d => ({ external_id: externalId(d) }))).then(() => true, () => false);
+  }
+  saveState({ sender: from.sender, uploaded: Object.fromEntries(days.filter(d => d >= today).map(d => [d, { hash: '' }])) }); // no lastSync: this account may have other activities
+  return ok;
 }
