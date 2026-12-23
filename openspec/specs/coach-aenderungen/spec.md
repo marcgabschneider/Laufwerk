@@ -6,13 +6,18 @@ Legt fest, wie der Coach Änderungswünsche behandelt und was er am Plan ändern
 
 ## Requirements
 
-### Requirement: Einmal hinterfragen, dann umsetzen
-Der Coach MUST auf Unstimmigkeiten höchstens einmal je Wunsch hinweisen. Wiederholt oder bestätigt der Nutzer den Wunsch, MUST der Coach ihn ohne weiteren Einwand vollständig umsetzen. Eindeutige, unbedenkliche Wünsche MUST er sofort umsetzen. Ausgenommen sind nur akute Warnzeichen wie Brustschmerz, Atemnot, Schwindel oder Fieber.
+### Requirement: Kritisch hinterfragen, dann umsetzen
+Der Coach MUST auf Unstimmigkeiten hinweisen und auf Nachfragen und Gründe des Nutzers ehrlich eingehen, dasselbe Argument aber MUST NOT wiederholen. Wiederholt oder bestätigt der Nutzer den Wunsch, MUST der Coach ihn ohne weiteren Einwand vollständig umsetzen. Eindeutige, unbedenkliche Wünsche MUST er sofort umsetzen. Ausgenommen sind nur akute Warnzeichen wie Brustschmerz, Atemnot, Schwindel oder Fieber.
 
 #### Scenario: Nutzer besteht darauf
 - **GIVEN** der Coach hat von drei harten Einheiten in einer Woche abgeraten
 - **WHEN** der Nutzer schreibt, dass er es trotzdem will
 - **THEN** stehen die drei harten Einheiten im Plan, ohne neuen Einwand
+
+#### Scenario: Nutzer diskutiert
+- **GIVEN** der Coach hat von drei harten Einheiten in einer Woche abgeraten
+- **WHEN** der Nutzer nachfragt oder Gründe nennt, ohne sich festzulegen
+- **THEN** geht der Coach kritisch darauf ein, ohne sein Argument zu wiederholen, und der Plan bleibt noch unverändert
 
 ### Requirement: Ganze Wochen und ganzer Plan
 Der Coach MUST einzelne Einheiten, ganze Wochen und den ganzen Plan ändern können, auch den Umfang um einen Prozentwert. Vergangene Tage MUST unverändert bleiben. Nach der Änderung MUST der Coach die tatsächlichen Wochenumfänge kennen und nennen, was sich geändert hat.
