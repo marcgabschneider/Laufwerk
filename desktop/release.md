@@ -19,6 +19,7 @@ Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfas
 **Neu in dieser Version:**
 
 - Pläne richten sich nach deiner Zielzeit und dem Umfang, den sie braucht. Ist das Ziel sehr ehrgeizig, sagt Laufwerk das einmal und plant es dann so
+- Typische Einheiten für 5 km, 10 km, Halbmarathon und Marathon, aus denen jeder Plan aufgebaut ist
 - Der Coach erstellt ganze Pläne im Chat und ändert Wochen oder den ganzen Plan, zum Beispiel „erhöhe den Umfang um 10 %“
 - „Mit Coach anpassen“ im Plan, für den ganzen Plan und für jede Woche
 - Krafttraining im Plan und im Kalender (nicht auf der Uhr)

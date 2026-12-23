@@ -13,6 +13,7 @@ test('planner and coach share the principles, only the planner gets the distance
   for (const p of [planner, coach]) { assert.match(p, /Mindestens ein Ruhetag pro Woche/); assert.match(p, /KONTEXTDATEN/); assert.doesNotMatch(p, /{{/); }
   assert.match(planner, /### Aufbau der Woche/); assert.doesNotMatch(coach, /### Aufbau der Woche/);
   assert.match(planner, /SPITZENUMFANG FÜR DIESE ZIELZEIT/); assert.match(read('../frontend/app.js'), /SPITZENUMFANG FÜR DIESE ZIELZEIT: /); // comes from the engine
+  for (const p of [planner, coach]) assert.match(p, /### Katalog Marathon/);
   for (const p of [planner, coach]) assert.match(p, /30–60 g Kohlenhydrate pro Stunde/);
 });
 
@@ -24,14 +25,21 @@ test('planner prompt explains every field of the plan form', () => {
   labels.forEach(l => assert.ok(md.includes(l), `Feld „${l}“ fehlt in planner.md`));
 });
 
-test('distances: all four complete, examples are valid workouts', () => {
+test('distances: all four complete, with a catalog of valid workouts', () => {
   const md = read('prompts/distanzen.md');
   for (const d of ['5 km', '10 km', 'Halbmarathon', 'Marathon']) {
     const part = md.split(`\n### ${d}\n`)[1]?.split('\n### ')[0] || '';
-    for (const k of ['Entscheidend', 'Wochen', 'Schwelle', 'VO₂max', 'Renntempo', 'Langer Lauf', 'Taper']) assert.ok(part.includes('- ' + k), `${d}: ${k}`);
+    for (const k of ['Entscheidend', 'Wochen', 'Langer Lauf', 'Taper']) assert.ok(part.includes('- ' + k), `${d}: ${k}`);
   }
-  const dsl = [...md.matchAll(/`((?:RUN|WU)[^`]+)`/g)].map(m => m[1]);
-  assert.ok(dsl.length >= 12);
+  const catalog = read('prompts/einheiten.md');
+  for (const d of ['5 km', '10 km', 'Halbmarathon', 'Marathon']) {
+    const part = catalog.split(`\n### Katalog ${d}\n`)[1]?.split('\n### ')[0] || '';
+    assert.match(part, /\*\*Tempodauerlauf\*\* \(Kern\)/, d);
+    const rows = part.split('\n').filter(l => /^\| (?!Einheit )/.test(l));
+    assert.ok(rows.length >= 7, d);
+    rows.forEach(r => assert.equal((r.match(/`/g) || []).length, 4, r)); // first and last stage
+  }
+  const dsl = [...(md + catalog).matchAll(/`((?:RUN|WU)[^`]+)`/g)].map(m => m[1]);
   dsl.forEach(d => assert.equal(E.validateDsl(d), null, d));
 });
 
