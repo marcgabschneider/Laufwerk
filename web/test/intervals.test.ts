@@ -164,7 +164,7 @@ test('pace targets reach the watch: threshold pace filled in once, workouts sent
     const today = E.isoDate(new Date()), doc = S.getDoc('einheiten').days; S.setDoc('einheiten', { days: [{ ...doc[0], date: today }] }); await I.intervalsUpload(); S.setDoc('einheiten', { days: [] });
     assert.equal(I.intervalsUploadPreview().remove, 1);
     const before = handler; handler = c => /activities/.test(c.url) ? { json: c.url.includes('newest=' + day) ? [run(1, today)] : [] } : before(c); await I.intervalsDownload(); handler = before;
-    assert.equal(I.intervalsUploadPreview().remove, 0, 'a workout already run stays'); S.setDoc('einheiten', { days: doc });
+    assert.equal(I.intervalsUploadPreview().remove, 0, 'a workout already run stays'); S.setDoc('einheiten', { days: doc }); await I.intervalsUpload();
     // an installation that has sent workouts before; the athlete has a threshold pace of their own
     const st = S.readJson<any>('sync/intervals.json'); delete st.pace; S.writeJson('sync/intervals.json', st); own = 4.1667;
     calls = []; assert.equal((await I.intervalsUpload()).created, 1);
