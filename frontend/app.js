@@ -554,7 +554,8 @@ async function openAct(start, date) {
     if (ACT && ACT.start === start) { ACT.data = j; ACT.loading = false; renderAct(); }
   } catch (e) { if (ACT && ACT.start === start) { ACT.err = e.message; ACT.loading = false; renderAct(); } }
 }
-/** compact SVG line chart with its own y-range; xs in seconds */
+/** compact SVG line chart with its own y-range; xs in seconds. Its values can be read with mouse, finger or arrow keys, see readCurves */
+let CURVES = [], READ = null; // drawn curves; moment being read in seconds
 function miniChart(pts, o) {
   const P = pts.filter(p => p.y != null && isFinite(p.y));
   if (P.length < 3) return '';
@@ -571,13 +572,46 @@ function miniChart(pts, o) {
   const ticks = [lo + pad, (lo + hi) / 2, hi - pad];
   const xt = []; const span = x1 - x0; const stepMin = span > 5400 ? 30 : span > 2400 ? 10 : 5;
   for (let m = 0; m * 60 <= span; m += stepMin) xt.push(x0 + m * 60);
-  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label)}">
+  CURVES.push({ P, X, Y, x0, x1, W, L, R, fmt: v => o.fmt(v) + (o.unit || '') });
+  return `<div class="chart" data-curve="${CURVES.length - 1}" tabindex="0" role="slider" aria-label="${esc(o.label)}, mit Pfeiltasten ablesen" aria-valuemin="0" aria-valuemax="${Math.round(x1 - x0)}" aria-valuenow="0"><svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
     ${ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${esc(o.fmt(t))}</text>`).join('')}
     ${xt.map(x => `<text x="${X(x)}" y="${H - 6}" text-anchor="middle">${Math.round((x - x0) / 60)}′</text>`).join('')}
-    ${area}<path d="${d}" fill="none" stroke="${o.color}" stroke-width="1.6" stroke-linejoin="round"/></svg></div>`;
+    ${area}<path d="${d}" fill="none" stroke="${o.color}" stroke-width="1.6" stroke-linejoin="round"/>
+    <g class="read" visibility="hidden"><line y1="${T}" y2="${H - B}" stroke="var(--ink-2)" stroke-dasharray="3 3"/><circle r="4" fill="${o.color}" stroke="var(--surface)" stroke-width="2"/></g></svg><div class="tip" hidden></div></div>`;
 }
+/** Shows the values at one moment in all curves of the workout; at = seconds since the start, null hides them */
+function readCurves(at) {
+  READ = at;
+  const near = (list, k) => list.reduce((m, p) => Math.abs(p[k] - at) < Math.abs(m[k] - at) ? p : m);
+  $$('#act-overlay [data-curve]').forEach(el => {
+    const c = CURVES[el.dataset.curve], g = el.querySelector('.read'), tip = el.querySelector('.tip');
+    tip.hidden = at == null; g.setAttribute('visibility', at == null ? 'hidden' : 'visible');
+    if (at == null) return;
+    const p = near(c.P, 'x'), x = c.X(p.x), d = near(ACT.data.series, 't').d, w = el.clientWidth;
+    g.querySelector('line').setAttribute('x1', x); g.querySelector('line').setAttribute('x2', x);
+    g.querySelector('circle').setAttribute('cx', x); g.querySelector('circle').setAttribute('cy', c.Y(p.y));
+    tip.innerHTML = `<b>${esc(c.fmt(p.y))}</b> · ${E.fmtTime(p.x)}${d != null ? ` · ${fmtNum(d / 1000, 2)} km` : ''}`;
+    tip.style.left = Math.min(Math.max(x / c.W * w, 95), w - 95) + 'px'; tip.style.top = '14px';
+    el.setAttribute('aria-valuenow', Math.round(p.x - c.x0)); el.setAttribute('aria-valuetext', tip.textContent);
+  });
+}
+const curveAt = t => t.closest ? t.closest('[data-curve]') : null;
+function pointCurve(e) {
+  const el = curveAt(e.target);
+  if (!el) { if (READ != null) readCurves(null); return; }
+  const c = CURVES[el.dataset.curve], r = el.getBoundingClientRect(), f = ((e.clientX - r.left) / r.width * c.W - c.L) / (c.W - c.L - c.R);
+  readCurves(c.x0 + Math.min(1, Math.max(0, f)) * (c.x1 - c.x0));
+}
+document.addEventListener('pointermove', pointCurve);
+document.addEventListener('pointerdown', pointCurve);
+document.addEventListener('keydown', e => {
+  const el = curveAt(e.target), step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!el || !step) return;
+  const c = CURVES[el.dataset.curve]; e.preventDefault();
+  readCurves(Math.min(c.x1, Math.max(c.x0, (READ ?? c.x0) + step * (c.x1 - c.x0) / 100)));
+});
 function renderAct() {
   const host = actHost();
+  CURVES = []; READ = null;
   if (!ACT) { host.innerHTML = ''; return; }
   const a = ACT.act || {}, D = ACT.data, s = (D && D.summary) || {};
   const run = (s.sport || '').includes('run') || a.sport === 'run';
@@ -612,9 +646,9 @@ function renderAct() {
   else if (!D) body = '<p class="small muted">Für diese Aktivität gibt es keine Detaildaten (nur mit verbundenem Intervals.icu).</p>';
   if (D) {
     const ser = D.series || [];
-    const hr = miniChart(ser.map(p => ({ x: p.t, y: p.hr })), { color: 'var(--bad)', label: 'Pulskurve', fmt: v => Math.round(v), area: true });
-    const pc = run ? miniChart(ser.map(p => ({ x: p.t, y: p.speed > 0.8 ? 1000 / p.speed : null })), { color: 'var(--s1)', label: 'Pace', fmt: v => E.fmtPace(v), invert: true, clip: true })
-      : miniChart(ser.map(p => ({ x: p.t, y: p.speed != null ? p.speed * 3.6 : null })), { color: 'var(--s1)', label: 'Tempo', fmt: v => fmtNum(v, 0), clip: true });
+    const hr = miniChart(ser.map(p => ({ x: p.t, y: p.hr })), { color: 'var(--bad)', label: 'Pulskurve', unit: ' bpm', fmt: v => Math.round(v), area: true });
+    const pc = run ? miniChart(ser.map(p => ({ x: p.t, y: p.speed > 0.8 ? 1000 / p.speed : null })), { color: 'var(--s1)', label: 'Pace', unit: '/km', fmt: v => E.fmtPace(v), invert: true, clip: true })
+      : miniChart(ser.map(p => ({ x: p.t, y: p.speed != null ? p.speed * 3.6 : null })), { color: 'var(--s1)', label: 'Tempo', unit: ' km/h', fmt: v => fmtNum(v, 0), clip: true });
     const alt = miniChart(ser.map(p => ({ x: p.t, y: p.alt })), { color: 'var(--ink-2)', label: 'Höhe', fmt: v => Math.round(v) + ' m', area: true, h: 110 });
     const pw = miniChart(ser.map(p => ({ x: p.t, y: p.pw })), { color: 'var(--warn)', label: 'Leistung', fmt: v => Math.round(v) + ' W', clip: true, h: 120 });
     const sec = (t, inner) => inner ? `<div class="stack" style="gap:4px"><span class="eyebrow">${t}</span>${inner}</div>` : '';

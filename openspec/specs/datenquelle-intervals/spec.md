@@ -45,6 +45,14 @@ Bei Klick auf eine Aktivität MUST das System Runden, km-Splits und Kurven (Puls
 - **WHEN** der Nutzer eine Aktivität öffnet
 - **THEN** sieht er Kurven und Splits dieser Aktivität
 
+### Requirement: Kurven ablesen
+Der Nutzer MUST in jeder Kurve einer Aktivität mit Maus, Finger oder Pfeiltasten den Wert an einer Stelle ablesen können, mit Zeit und Strecke. Alle Kurven der Aktivität MUST dabei denselben Moment zeigen.
+
+#### Scenario: Puls und Pace zum selben Moment
+- **GIVEN** eine Aktivität mit Puls- und Pacekurve ist geöffnet
+- **WHEN** der Nutzer mit dem Cursor auf eine Stelle der Pulskurve zeigt
+- **THEN** sieht er dort Puls, Zeit und Strecke und in der Pacekurve die Pace zum selben Moment
+
 #### Scenario: Wert fehlt
 - **GIVEN** Intervals.icu liefert keine VO₂max
 - **WHEN** die Leistung berechnet wird
