@@ -90,7 +90,7 @@
         body: JSON.stringify({ mode: opts.mode || 'general', messages: messages, tools: tools, tier: opts.modelTier || 'default', json: !!opts._json, web: !!opts.web, lastRound: n >= 10, live: !!opts.onText })
       }).then(function (r) {
         return (/ndjson/.test(r.headers.get('content-type')) ? readLive(r, function (t) { opts.onText({ text: (all ? all + '\n\n' : '') + t }); }) : r.json()).then(function (j) {
-          if (!r.ok || j.error) throw { code: (j.status || r.status) === 429 ? 'rate_limited' : 'upstream_error', message: j.error || ('HTTP ' + r.status), text: all || undefined };
+          if (!r.ok || j.error) throw { code: (j.status || r.status) === 429 ? 'rate_limited' : 'upstream_error', message: (window.LW_SAY || String)(j.error || '') || ('HTTP ' + r.status), text: all || undefined };
           return j;
         });
       }).then(function (j) {

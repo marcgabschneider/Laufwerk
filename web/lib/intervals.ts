@@ -9,6 +9,7 @@
  * users/<id>/.laufwerk/intervals.json. Der Schlüssel verlässt den Server nie Richtung Browser.
  * Optional (.env.local): LAUFWERK_UPLOAD_DAYS – Tage ab heute, die als Workouts gesendet werden (Standard 14)
  */
+import type { Lang } from './lang';
 import crypto from 'crypto';
 import fs from 'fs';
 import E, { Activity } from './engine';
@@ -326,13 +327,13 @@ export async function intervalsActivityDetail(startIso: string) {
 }
 
 // ---------------------------------------------------------------- Plan -> Workouts
-const LABEL: Record<string, string> = { warmup: 'Einlaufen', cooldown: 'Auslaufen', recovery: 'Erholung' };
+const LABEL: Record<Lang, Record<string, string>> = { de: { warmup: 'Einlaufen', cooldown: 'Auslaufen', recovery: 'Erholung' }, en: { warmup: 'Warm-up', cooldown: 'Cool-down', recovery: 'Recovery' } };
 const paceStr = (s: number) => { const v = Math.round(Math.min(1200, Math.max(120, s))); return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`; };
 const durStr = (s: number) => (Math.round(s) % 60 === 0 ? `${Math.round(s) / 60}m` : `${Math.round(s)}s`);
 // „m“ heißt bei Intervals.icu Minuten, Meter schreibt man „mtr“
 const distStr = (m: number) => (m >= 1000 && Math.round(m) % 100 === 0 ? `${Math.round(m) / 1000}km` : `${Math.round(m)}mtr`);
 
-function stepLine(s: any, zones: any, rp: number | null) {
+function stepLine(s: any, zones: any, rp: number | null, lang: Lang) {
   if (s.dur.type === 'open') throw new Error('„bis Lap-Taste“ wird nicht unterstützt – bitte Zeit oder Strecke angeben');
   const dur = s.dur.type === 'distance' ? distStr(s.dur.value) : durStr(s.dur.value);
   // ohne Zonen (noch keine Aktivitäten) gelten ausdrückliche Paces und Wettkampfpace trotzdem
@@ -343,17 +344,17 @@ function stepLine(s: any, zones: any, rp: number | null) {
     if (slow - fast < 10) { const mid = (fast + slow) / 2; fast = mid - 5; slow = mid + 5; } // mindestens ±5 s/km
     tgt = ` ${paceStr(fast)}-${paceStr(slow)}/km Pace`;
   }
-  return `- ${LABEL[s.intensity] ? LABEL[s.intensity] + ' ' : ''}${dur}${tgt}`;
+  return `- ${LABEL[lang][s.intensity] ? LABEL[lang][s.intensity] + ' ' : ''}${dur}${tgt}`;
 }
 
 /** Plan-Tag -> Workout im Textformat von Intervals.icu */
-export function dayToIntervals(day: any, zones: any, rp: number | null) {
+export function dayToIntervals(day: any, zones: any, rp: number | null, lang: Lang = 'de') {
   const lines: string[] = [];
   for (const s of E.parseWorkout(day.dsl)) {
-    if (s.kind === 'repeat') lines.push('', `${s.count}x`, ...s.steps.map((x: any) => stepLine(x, zones, rp)), '');
-    else lines.push(stepLine(s, zones, rp));
+    if (s.kind === 'repeat') lines.push('', `${s.count}x`, ...s.steps.map((x: any) => stepLine(x, zones, rp, lang)), '');
+    else lines.push(stepLine(s, zones, rp, lang));
   }
-  return { date: day.date, name: NAME_PREFIX + String(day.title || 'Lauf'), description: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
+  return { date: day.date, name: NAME_PREFIX + String(day.title || (lang === 'en' ? 'Run' : 'Lauf')), description: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
 }
 
 // marks our workouts in the calendar; moves along with the profile, else every device would send its own copy to the watch
@@ -372,7 +373,7 @@ function planDaysAhead() {
 const sentAhead = (today: string) => { const ran = loadActivities().some(a => a.date === today && a.sport === 'run'); return Object.keys(state().uploaded || {}).filter(d => ran ? d > today : d >= today); };
 
 /** Was ein Senden anlegen, ersetzen oder entfernen würde, ohne Intervals.icu anzufassen */
-export function intervalsUploadPreview() {
+export function intervalsUploadPreview(lang: Lang = 'de') {
   const { planDoc, today, until, days } = planDaysAhead(); // nichts geplant: gesendete werden entfernt
   const zones = days.length ? E.computeState(loadActivities(), getDoc('profile')?.profile ?? {}, today, getDoc('garmin')).zones : null;
   const rp = planDoc?.plan?.rpPace ?? null;
@@ -381,7 +382,7 @@ export function intervalsUploadPreview() {
   let unchanged = 0;
   for (const d of days) {
     try {
-      const w = dayToIntervals(d, zones, rp);
+      const w = dayToIntervals(d, zones, rp, lang);
       const hash = crypto.createHash('sha1').update(JSON.stringify(w)).digest('hex').slice(0, 12);
       if (prev[d.date]?.hash === hash) { unchanged++; continue; }
       create.push({ ...w, hash, title: d.title });
@@ -393,16 +394,16 @@ export function intervalsUploadPreview() {
   return { today, until, days: create.map(c => ({ date: c.date, title: c.title })), create: create.length, unchanged, remove: remove.length, errors, _zones: zones, _create: create, _remove: remove };
 }
 
-export async function intervalsUpload() {
+export async function intervalsUpload(lang: Lang = 'de') {
   const c = need();
-  let p = intervalsUploadPreview(), paceError: string | null = null;
+  let p = intervalsUploadPreview(lang), paceError: string | null = null;
   if (!state().pace && p._zones) { // once: what was sent before has no paces on the watch and has to be created anew, an update does not reach Garmin
     try {
       await ensureThresholdPace(c, p._zones);
       const sent = sentAhead(p.today);
       if (sent.length) await icu(c, 'PUT', '/athlete/{id}/events/bulk-delete', sent.map(d => ({ external_id: externalId(d) })));
       saveState({ ...state(), pace: true, uploaded: {} });
-      p = intervalsUploadPreview();
+      p = intervalsUploadPreview(lang);
     } catch (e: any) { paceError = `Pace-Ziele kommen nicht auf die Uhr: ${e.message}`; }
   }
   if (paceError) p.errors.push({ date: p.today, error: paceError });

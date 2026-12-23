@@ -27,6 +27,7 @@ Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfas
 - Pace-Ziele kommen auf die Uhr, auch bei Intervallen
 - Eine Schwellenpace für alles, der Coach kann sie ändern
 - Blasse Karte hinter deiner Strecke, Werte in den Kurven ablesen
+- Laufwerk auf Deutsch und Englisch, nach der Sprache deines Systems oder unter *Einstellungen → Sprache*
 - Updates in der App: *Einstellungen → Version*
 
 Wer schon Laufwerk hat, installiert diese Version ein letztes Mal von Hand darüber. Ab dann geht es mit einem Klick in den Einstellungen. Die Daten bleiben erhalten.

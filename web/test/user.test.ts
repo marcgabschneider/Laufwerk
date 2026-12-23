@@ -19,7 +19,7 @@ const req = (url: string, init: any = {}) => new NextRequest('http://x' + url, i
 const KONTEN = path.join(S.DATA_DIR, 'konten.json');
 
 test('opens without login, data goes to users/local', async () => {
-  const html = await page().text();
+  const html = await (await page(req('/'))).text();
   assert.match(html, /id="coach"/); assert.doesNotMatch(html, /Neu registrieren/);
   const me = await (await meGET()).json();
   assert.equal(me.uid, 'local'); assert.equal(me.connections.quelle, false);

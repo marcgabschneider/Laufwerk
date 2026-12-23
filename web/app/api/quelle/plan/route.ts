@@ -1,18 +1,19 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { intervalsUpload, intervalsUploadPreview } from '@/lib/intervals';
+import { lang } from '@/lib/lang';
 import { withUser } from '@/lib/user';
 
 export const dynamic = 'force-dynamic';
 
 /** Vorschau: was ein Senden anlegen, ersetzen oder entfernen würde */
-async function handleGET() {
-  try { const { _create, _remove, ...p } = intervalsUploadPreview() as any; return NextResponse.json(p); }
+async function handleGET(req: NextRequest) {
+  try { const { _create, _remove, _zones, ...p } = intervalsUploadPreview(lang(req)) as any; return NextResponse.json(p); }
   catch (e: any) { return NextResponse.json({ error: e.message }, { status: 400 }); }
 }
 
 /** Geplante Einheiten als Workouts in den Intervals.icu-Kalender schreiben; von dort gehen sie an die Uhr */
-async function handlePOST() {
-  try { return NextResponse.json(await intervalsUpload()); }
+async function handlePOST(req: NextRequest) {
+  try { return NextResponse.json(await intervalsUpload(lang(req))); }
   catch (e: any) { return NextResponse.json({ error: e.message }, { status: 400 }); }
 }
 

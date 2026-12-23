@@ -28,7 +28,7 @@ async function startServer() {
   throw new Error('Der Laufwerk-Server startet nicht.');
 }
 function stopServer() { const p = server; server = null; url = ''; if (p) p.kill(); }
-function fail(msg) { quitting = true; dialog.showErrorBox('Laufwerk', `${msg}\n\nProtokoll: ${LOG}`); app.quit(); }
+function fail(msg) { quitting = true; dialog.showErrorBox('Laufwerk', `${say(msg)}\n\n${say('Protokoll')}: ${LOG}`); app.quit(); }
 
 // ------------------------------------------------------------ updates
 // Own small updater: electron-updater needs a paid Apple certificate on the Mac. It takes the files that are on the release page anyway.
@@ -88,6 +88,13 @@ answer('update-check', checkUpdate);
 answer('update-install', e => installUpdate(n => { if (!e.sender.isDestroyed()) e.sender.send('update-progress', n); }));
 
 // ------------------------------------------------------------ window and menu
+// Language: that of the system until the page has loaded, then that of the page (settings, see web/lib/lang.ts)
+let english = false;
+const EN = { 'Der Laufwerk-Server wurde unerwartet beendet.': 'The Laufwerk server has stopped unexpectedly.', 'Der Laufwerk-Server startet nicht.': 'The Laufwerk server does not start.', 'Protokoll': 'Log',
+  'Über Laufwerk': 'About Laufwerk', 'Datenordner zeigen': 'Show data folder', 'Laufwerk ausblenden': 'Hide Laufwerk', 'Andere ausblenden': 'Hide others', 'Laufwerk beenden': 'Quit Laufwerk',
+  'Bearbeiten': 'Edit', 'Widerrufen': 'Undo', 'Wiederholen': 'Redo', 'Ausschneiden': 'Cut', 'Kopieren': 'Copy', 'Einsetzen': 'Paste', 'Alles auswählen': 'Select all',
+  'Darstellung': 'View', 'Neu laden': 'Reload', 'Größer': 'Zoom in', 'Kleiner': 'Zoom out', 'Originalgröße': 'Actual size', 'Vollbild': 'Full screen' };
+const say = s => english && EN[s] || s;
 const outside = u => { if (/^https?:/.test(u)) shell.openExternal(u); };
 function openWindow() {
   win = new BrowserWindow({ width: 1440, height: 920, minWidth: 380, minHeight: 500, title: 'Laufwerk', backgroundColor: '#F1F3F0', webPreferences: { preload: path.join(__dirname, 'preload.js') },
@@ -97,15 +104,17 @@ function openWindow() {
   // links to other websites open in the browser, never inside the app
   win.webContents.setWindowOpenHandler(({ url: u }) => { outside(u); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, u) => { if (new URL(u).origin !== url) { e.preventDefault(); outside(u); } });
+  win.webContents.on('did-finish-load', async () => { const l = await win.webContents.executeJavaScript('document.documentElement.lang').catch(() => ''); if (l && (l === 'en') !== english) { english = !english; buildMenu(); } });
   win.loadURL(url);
 }
 function buildMenu() {
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
+  const local = l => l.map(x => ({ ...x, ...(x.label && { label: say(x.label) }), ...(x.submenu && { submenu: local(x.submenu) }) }));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(local([
     { label: 'Laufwerk', submenu: [{ role: 'about', label: 'Über Laufwerk' }, { type: 'separator' }, { label: 'Datenordner zeigen', click: () => shell.openPath(dataDir()) }, { type: 'separator' },
       ...(process.platform === 'darwin' ? [{ role: 'hide', label: 'Laufwerk ausblenden' }, { role: 'hideOthers', label: 'Andere ausblenden' }, { type: 'separator' }] : []), { role: 'quit', label: 'Laufwerk beenden' }] },
     { label: 'Bearbeiten', submenu: [{ role: 'undo', label: 'Widerrufen' }, { role: 'redo', label: 'Wiederholen' }, { type: 'separator' }, { role: 'cut', label: 'Ausschneiden' }, { role: 'copy', label: 'Kopieren' }, { role: 'paste', label: 'Einsetzen' }, { role: 'selectAll', label: 'Alles auswählen' }] },
     { label: 'Darstellung', submenu: [{ role: 'reload', label: 'Neu laden' }, { type: 'separator' }, { role: 'zoomIn', label: 'Größer' }, { role: 'zoomOut', label: 'Kleiner' }, { role: 'resetZoom', label: 'Originalgröße' }, { role: 'togglefullscreen', label: 'Vollbild' }] }
-  ]));
+  ])));
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -114,7 +123,7 @@ else {
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => { quitting = true; stopServer(); });
   app.whenReady().then(async () => {
-    buildMenu();
+    english = !/^de\b/i.test(app.getPreferredSystemLanguages()[0] || app.getLocale()); buildMenu();
     fs.mkdirSync(dataDir(), { recursive: true });
     await startServer(); openWindow();
   }).catch(e => fail(e.message));

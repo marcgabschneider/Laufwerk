@@ -657,7 +657,7 @@ function renderAct() {
     const alt = miniChart(ser.map(p => ({ x: p.t, y: p.alt })), { color: 'var(--ink-2)', label: 'Höhe', fmt: v => Math.round(v) + ' m', area: true, h: 110 });
     const pw = miniChart(ser.map(p => ({ x: p.t, y: p.pw })), { color: 'var(--warn)', label: 'Leistung', fmt: v => Math.round(v) + ' W', clip: true, h: 120 });
     const sec = (t, inner) => inner ? `<div class="stack" style="gap:4px"><span class="eyebrow">${t}</span>${inner}</div>` : '';
-    body += sec('Strecke', trackSvg(D.track, innerWidth < 620 ? 1.3 : 2.4, innerWidth < 620 ? 2 : 4)) + sec('Puls (bpm)', hr) + sec(run ? 'Pace (/km)' : 'Tempo (km/h)', pc) + sec('Höhe', alt) + sec('Leistung', pw);
+    body += sec('Route', trackSvg(D.track, innerWidth < 620 ? 1.3 : 2.4, innerWidth < 620 ? 2 : 4)) + sec('Puls (bpm)', hr) + sec(run ? 'Pace (/km)' : 'Tempo (km/h)', pc) + sec('Höhe', alt) + sec('Leistung', pw);
     const sp = D.splits || [];
     if (sp.length) {
       const fastest = Math.min(...sp.filter(x => !x.partial).map(x => x.duration / (x.distance / 1000)));
@@ -792,7 +792,7 @@ function takeKraft(aw, start, free) {
   aw.strength.forEach(k => { const date = E.isoDate(E.addDays(start, Number(k.dow))); if (Number(k.dow) >= 0 && Number(k.dow) <= 6 && free(date)) try { setKraft(date, { title: k.title, min: k.min, notes: String(k.exercises || '').replace(/;\s*/g, '\n') }); } catch (e) { /* unusable duration: left out */ } });
 }
 const PH = { recovery: 'Regeneration', base: 'Grundlage', build: 'Aufbau', specific: 'Wettkampfspezifisch', taper: 'Tapering' };
-const PLAN_JSON = `{"summary":"3–5 Sätze: Plan-Logik, Umfangsverlauf, wie Wünsche und Zeitfenster umgesetzt sind","rpPace":"m:ss","weeks":[{"index":1,"phase":"recovery|base|build|specific|taper","phaseLabel":"kurzer deutscher Name","targetKm":0,"down":false,"days":[{"dow":0,"type":"easy|long|quality|recovery|race","title":"…","dsl":"…","notes":"1 Satz Zweck/Ausführung, bei langen Läufen dazu Verpflegung"}],"strength":[{"dow":1,"title":"…","min":40,"exercises":"Übung 3×8; Übung …"}]}]}
+const PLAN_JSON = `{"summary":"3–5 Sätze: Plan-Logik, Umfangsverlauf, wie Wünsche und Zeitfenster umgesetzt sind","rpPace":"m:ss","weeks":[{"index":1,"phase":"recovery|base|build|specific|taper","phaseLabel":"kurzer Name","targetKm":0,"down":false,"days":[{"dow":0,"type":"easy|long|quality|recovery|race","title":"…","dsl":"…","notes":"1 Satz Zweck/Ausführung, bei langen Läufen dazu Verpflegung"}],"strength":[{"dow":1,"title":"…","min":40,"exercises":"Übung 3×8; Übung …"}]}]}
 dow: 0=Mo … 6=So. Nur Lauftage in "days". "strength" nur, wenn Krafttraining gewünscht ist, sonst weglassen.`;
 /** Goal, form and habits of the athlete for the planning AI. o = { wish, days, longDay, strength, bold } */
 function planFacts(goal, o) {
@@ -839,7 +839,7 @@ async function createPlan(goal, o) {
   const frame = base ? E.volumeFrame(base, total, { distance: goal.distance, peak: E.peakVolume(goal.distance, goal.targetTime), bold: o.bold }) : [];
   const alone = singleDays().filter(d => d.date >= goal.startDate && d.date <= goal.raceDate);
   o.say('KI schreibt deinen Plan … das dauert ein paar Minuten');
-  const res = await CAP.sample.json(`Erstelle einen vollständigen, individuellen Lauf-Trainingsplan auf Deutsch, der die ZIELZEIT erreichbar macht.
+  const res = await CAP.sample.json(`Erstelle einen vollständigen, individuellen Lauf-Trainingsplan, der die ZIELZEIT erreichbar macht.
 
 ${planFacts(goal, o)}
 ${alone.length ? `\nSCHON GEPLANT (einzelne Einheiten, möglichst an diesen Tagen übernehmen): ${alone.map(d => `${d.date} ${d.title}: ${d.dsl}`).join(' | ')}\n` : ''}
@@ -1122,7 +1122,7 @@ function renderCheckin() {
   ov.innerHTML = `<div class="sheet-bg" data-act="close-ck"><div class="sheet" role="dialog" aria-modal="true" aria-label="Check-in">
     <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">Check-in · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</span><button class="btn ghost" data-act="close-ck-btn" aria-label="Schließen">✕</button></div>
     <h2>Wie geht's dir heute?</h2>
-    <div class="sliders">${sl('sleep', 'Schlaf', 'schlecht', 'sehr gut')}${sl('fatigue', 'Müdigkeit', 'frisch', 'platt')}${sl('soreness', 'Muskelkater / Beine', 'locker', 'schwer')}${sl('stress', 'Stress', 'entspannt', 'hoch')}${sl('motivation', 'Motivation', 'keine', 'hoch')}</div>
+    <div class="sliders">${sl('sleep', 'Schlaf', 'schlecht', 'sehr gut')}${sl('fatigue', 'Müdigkeit', 'frisch', 'platt')}${sl('soreness', 'Muskelkater / Beine', 'locker', 'schwer')}${sl('stress', 'Stress', 'entspannt', 'hoch')}${sl('motivation', 'Motivation', 'gering', 'hoch')}</div>
     <div class="fgrid"><label class="f">Ruhepuls (optional)<input type="number" id="ck-rhr" data-ck="rhr" value="${esc(CK.rhr)}" inputmode="numeric"></label>
     <label class="f" style="align-content:end"><span class="row" style="gap:8px"><input type="checkbox" id="ck-pain" data-ck="pain" ${CK.pain ? 'checked' : ''}> Schmerzen / Verletzungsgefühl</span></label></div>
     <label class="f">Notiz<textarea id="ck-note" data-ck="note" placeholder="z. B. Wade links zieht seit gestern, oder: Dienstag keine Zeit">${esc(CK.note)}</textarea></label>
@@ -1403,6 +1403,7 @@ function viewDaten() {
   </section>
 
   <section class="card stack" style="gap:12px"><h3>KI</h3>${kiHtml()}</section>
+  <section class="card stack" style="gap:12px"><h3>Sprache</h3><select id="language" aria-label="Sprache" style="max-width:320px">${opt('', 'Systemsprache', p.language || '')}${opt('de', 'Deutsch', p.language)}${opt('en', 'English', p.language)}</select></section>
   ${connectionsHtml()}
   ${umzugHtml()}
   ${updateHtml()}
@@ -1733,10 +1734,11 @@ function updateHtml() {
     <span class="small" id="upd-msg" role="status">${esc(UPD.busy || UPD.msg)}</span></div></section>`;
 }
 const updDraw = () => { const el = $('#update'); if (el) el.outerHTML = updateHtml(); };
+const say = window.LW_SAY || (s => s); // messages of the desktop app are German, see messages.js
 async function updCheck(quiet) {
   UPD.busy = 'sucht …'; updDraw();
   const r = await window.laufwerkApp.checkUpdate();
-  UPD.busy = ''; UPD.msg = r.error ? (quiet ? '' : r.error) : r.version ? '' : quiet ? '' : 'Du hast die neueste Version.';
+  UPD.busy = ''; UPD.msg = r.error ? (quiet ? '' : say(r.error)) : r.version ? '' : quiet ? '' : 'Du hast die neueste Version.';
   if (!r.error) Object.assign(UPD, { current: r.current, version: r.version });
   updDraw();
   if (quiet && r.version) toast(`Laufwerk ${r.version} ist da: Einstellungen → Version`);
@@ -1746,7 +1748,7 @@ async function updInstall() {
   UPD.busy = 'lädt …'; UPD.msg = ''; updDraw();
   while (Object.values(writeQueue).some(q => q.running || q.pending)) await new Promise(r => setTimeout(r, 50));
   const r = await window.laufwerkApp.installUpdate();
-  UPD.busy = r.error ? '' : 'Laufwerk startet neu …'; UPD.msg = r.error || ''; updDraw();
+  UPD.busy = r.error ? '' : 'Laufwerk startet neu …'; UPD.msg = say(r.error || ''); updDraw();
 }
 
 function umzugHtml() {
@@ -1961,6 +1963,7 @@ document.addEventListener('pointerdown', () => { pressed = true; }, true);
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'chat-pick') { if (!S.coachBusy) { S.confirmChatDel = false; openChat(t.value); save('chat'); renderCoach(); scrollChat(); } return; }
+  if (t.id === 'language') { S.profile.language = t.value || null; save('profile'); allWritten().then(loadAgain); return; }
   if (t.id === 'mv-file') { moveIn(t.files[0]); t.value = ''; return; }
   if (t.id === 'ai-model' || t.id === 'ai-effort') { pickModel(t); return; }
   if (t.dataset.w != null && (t.tagName === 'SELECT' || t.type === 'date' || t.dataset.w === 'target' || t.dataset.w === 'wish')) afterClick(render);

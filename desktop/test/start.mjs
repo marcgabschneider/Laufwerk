@@ -27,7 +27,7 @@ let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () =>
   const call = done ? null : /plan erstellen/.test(q) ? ['create_plan', planned] : /trotzdem/.test(q) ? ['create_plan', { ...planned, confirmed: true }] : /schwellenpace/.test(q) ? ['set_threshold_pace', { pace: '4:05' }] : /mehr umfang/.test(q) ? ['change_volume', { percent: 15 }]
     : /umbauen/.test(q) ? ['change_plan', { wish: 'Kraft dazu', from: '${W3}', to: '${W3END}' }] : /anlegen/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Lockerer Testlauf', dsl: 'RUN 50min 5:30-5:50', type: 'easy' }]
     : /ändern/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Schwellenlauf', dsl: 'WU 15min Z2; 20min 4:10-4:20; CD 10min Z1', type: 'quality' }] : /löschen/.test(q) ? ['remove_workout', { date: '${DAY}' }] : null;
-  const text = call ? '' : /tabelle/.test(q) ? '## Vergleich\\n\\n| Lauf | Pace |\\n|---|---|\\n| **locker** | 5:30 |\\n\\n1. eins\\n2. <img src=x>' : 'Antwort der KI', all = { text, tool_calls: call ? [{ name: call[0], input: call[1] }] : [] };
+  const text = /Which language/.test(q) ? (/## Language/.test(fs.readFileSync(process.argv[process.argv.indexOf('--system-prompt-file') + 1], 'utf8')) ? 'Answer in English' : 'nein') : call ? '' : /tabelle/.test(q) ? '## Vergleich\\n\\n| Lauf | Pace |\\n|---|---|\\n| **locker** | 5:30 |\\n\\n1. eins\\n2. <img src=x>' : 'Antwort der KI', all = { text, tool_calls: call ? [{ name: call[0], input: call[1] }] : [] };
   const end = () => console.log(JSON.stringify({ type: 'result', result: text, structured_output: all })), ev = event => console.log(JSON.stringify({ type: 'stream_event', event }));
   if (!/tabelle/.test(q)) return end();
   ev({ type: 'content_block_start', content_block: { type: 'tool_use', name: 'StructuredOutput' } }); const j = JSON.stringify(all);
@@ -61,7 +61,7 @@ fs.writeFileSync(path.join(home, 'einstellungen.env'), `CLAUDE_BIN=${cli}\nINTER
 let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : process.env.GITHUB_ACTIONS ? '::error::' : 'FAIL ') + m); if (!c) bad++; };
 
 let running; // closed after a failure too, otherwise it disturbs the next run
-async function open() {
+async function open(language = 'de-DE') {
   const args = [...(bin ? [] : [path.join(here, '..')]), `--remote-debugging-port=${PORT}`, `--user-data-dir=${home}`, '--disable-features=CalculateNativeWinOcclusion']; // clicks count even if another window covers this one
   const p = spawn(bin || createRequire(import.meta.url)('electron'), args, { stdio: 'inherit', env: { ...process.env, LAUFWERK_UPDATE_URL: `http://127.0.0.1:${release.address().port}/` } }), gone = new Promise(r => p.on('exit', r)); running = p;
   let page; for (let i = 0; i < 120 && !page; i++) { await sleep(500); try { page = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(x => x.type === 'page' && x.url.startsWith('http://127.0.0.1')); } catch { /* not yet */ } }
@@ -71,6 +71,7 @@ async function open() {
   const cdp = (method, params = {}) => new Promise(r => { wait.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
   const ev = async e => { const r = (await cdp('Runtime.evaluate', { expression: `(async()=>{${e}})()`, awaitPromise: true, returnByValue: true })).result; if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; };
   const until = async e => { for (let i = 0; i < 60; i++) { if (await ev(`return !!(${e})`).catch(() => false)) return true; await sleep(250); } return false; };
+  await cdp('Network.enable'); await cdp('Network.setExtraHTTPHeaders', { headers: { 'Accept-Language': language } }); await cdp('Page.reload'); await sleep(500); // the language of the system, whatever this computer has
   return { cdp, ev, until, url: new URL(page.url).origin, close: async () => { ev('window.close()').catch(() => {}); await Promise.race([gone, sleep(10000).then(() => { p.kill(); throw new Error('App beendet sich nicht'); })]); } };
 }
 const shot = async (a, name) => { if (process.env.SCREENSHOT) fs.writeFileSync(path.join(process.env.SCREENSHOT, name + '.png'), Buffer.from((await a.cdp('Page.captureScreenshot')).result.data, 'base64')); };
@@ -176,7 +177,22 @@ try {
   await a.close(); await sleep(500);
   ok(await fetch(a.url).then(() => false, () => true), 'closing the window ends the server');
   ok(fs.existsSync(path.join(home, 'daten/users/local')), 'data is stored in the app folder');
-  a = await open(); ok(await a.until(`document.querySelector('#start').hidden && document.querySelector('#coach #c-input')`), 'restart goes straight to Laufwerk'); await a.close();
+  a = await open(); ok(await a.until(`document.querySelector('#start').hidden && document.querySelector('#coach #c-input')`), 'restart goes straight to Laufwerk'); await a.close(); await sleep(500);
+  // English by the language of the system: every page, a run, a session, an answer of the coach
+  a = await open('en-US'); ok(await a.until(`document.documentElement.lang === 'en' && document.querySelector('#start').hidden && /Overview/.test(document.querySelector('.tabs').innerText)`), 'English system: English Laufwerk');
+  const left = []; // words that are only German, apart from the texts of the athlete and the AI
+  const look = async name => { await sleep(500); left.push(...await a.ev(`const all = [...document.querySelectorAll('[title],[placeholder],[aria-label]')].map(e => [e.title, e.placeholder, e.ariaLabel].join(' ')).join(' ') + document.body.innerText; const t = all.replace(document.querySelector('#chat-pick')?.innerText || ' ', ''); return (t.replace(/Test Läufer|Testplan|Lauf von heute|Lauf aus Intervals|Lockere?r?|Umgebaut|Schwelle|Testrennen|Aufbau|Beine|Rumpf|Antwort der KI|Kniebeugen/g, '').match(/[^\\s]*[äöüßÄÖÜ][^\\s]*|\\b(der|die|das|und|oder|mit|von|vom|vor|bis|kein|keine|noch|nicht|heute|Woche|Wochen|Einheit|Läufe|Zeit|Ziel|Strecke|geplant|gelaufen|erledigt|Umfang|Datum)\\b/g) || []).map(w => '${name}: ' + w)`)); await shot(a, 'en-' + name); };
+  await look('overview'); if (await a.ev(`return !!document.querySelector('.wk-hero [data-act=open-act]')`)) { await a.ev(`document.querySelector('.wk-hero [data-act=open-act]').click()`); await a.until(`document.querySelector('.act-sheet table')`); await look('run'); await a.ev(`document.querySelector('[data-act=close-act-btn]').click()`); }
+  for (const [tab, name] of [['kalender', 'calendar'], ['plan', 'plan'], ['daten', 'settings']]) { await a.ev(`document.querySelector('[data-tab=${tab}]').click()`); await look(name); }
+  await a.ev(`document.querySelector('[data-act=checkin]').click()`); await look('checkin'); await a.ev(`document.querySelector('[data-act=close-ck-btn]').click()`);
+  await says(a, 'plan erstellen'); await a.until(`${ready} && document.querySelectorAll('.msg.ai').length === 1`); await says(a, 'trotzdem'); ok(await a.until(`${planDoc}?.weeks?.length >= 10 && ${ready}`), 'plan in the English app'); await a.ev(`document.querySelector('[data-act=chat-new]').click()`);
+  for (const [tab, name] of [['heute', 'overview-plan'], ['kalender', 'calendar-plan'], ['plan', 'weeks']]) { await a.ev(`document.querySelector('[data-tab=${tab}]').click()`); await look(name); }
+  await a.ev(`document.querySelector('[data-act=adjust]').click()`); await look('adjust'); await a.ev(`document.querySelector('.week:nth-of-type(2) [data-act=open-day]').click()`); await look('session');
+  await a.ev(`document.querySelector('[data-act=close-sheet-btn]').click(); document.querySelector('[data-tab=kalender]').click(); document.querySelector('.card [data-act=kraft]').click()`); await look('strength'); await a.ev(`document.querySelector('[data-act=close-kraft-btn]').click()`);
+  ok(!left.length, 'no German left: ' + left.slice(0, 20).join(', '));
+  await says(a, 'Which language?'); ok(await a.until(`[...document.querySelectorAll('.msg.ai')].at(-1)?.textContent === 'Answer in English'`), 'the coach is told to answer in English');
+  await a.ev(`document.querySelector('[data-tab=daten]').click(); const l = document.querySelector('#language'); window.stale = l.value; l.value = 'de'; l.dispatchEvent(new Event('change', { bubbles: true }))`);
+  ok(await a.until(`document.documentElement.lang === 'de' && /Übersicht/.test(document.querySelector('.tabs').innerText) && document.querySelector('#language')?.value === 'de'`), 'German chosen in the settings wins'); await a.close();
 } catch (e) { console.log(e); bad++; running?.kill(); }
 await sleep(500); try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* files still open on Windows */ }
 console.log('failed:', bad); process.exit(bad ? 1 : 0);
