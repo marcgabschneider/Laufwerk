@@ -12,7 +12,7 @@ Die KI MUST den Plan selbst schreiben, aus den im Projekt liegenden Trainingspri
 #### Scenario: Marathon in 2:50
 - **GIVEN** das Ziel ist ein Marathon in 2:50 und die Wochen reichen für den Aufbau
 - **WHEN** der Plan erstellt wird
-- **THEN** orientiert sich der Spitzenumfang an 100–130 km pro Woche, ohne dass eine Internetsuche stattfindet
+- **THEN** liegt der Spitzenumfang bei etwa 112 km pro Woche, ohne dass eine Internetsuche stattfindet
 
 ### Requirement: Ruhetag
 Jede Woche des Plans MUST mindestens einen Tag ohne Lauf haben, außer der Nutzer hat 7 Lauftage gewählt.
@@ -72,12 +72,27 @@ Gibt der Nutzer keine Zielzeit an, MUST die KI vor der Planerstellung eine reali
 - **THEN** erstellt das System noch keinen Plan, und der Nutzer gibt eine eigene Zielzeit ein
 
 ### Requirement: Umfang nach Zielzeit und Spitzenwoche
-Das System MUST aus Distanz und Zielzeit den nötigen Spitzenumfang bestimmen und der KI für jede Woche einen Zielumfang vorgeben, der darauf hinführt. Der aktuelle Stand MUST nur Einstieg und Steigerung bestimmen und MUST NOT allein von den letzten vier Wochen abhängen.
+Das System MUST den Umfang jeder Woche aus einer gespeicherten Tabelle nach Distanz und Zielzeit nehmen (`web/prompts/umfang.md`), vom Rennen 16 Wochen zurückgerechnet: +10 % pro Woche, jede 4. Woche −25 %, eine Spitzenwoche, dann Taper. Für den Marathon MUST sie 2:30 bis 4:00 in Schritten von 5 Minuten enthalten; Zeiten dazwischen MUST gemittelt werden. Plan und Coach MUST dieselbe Tabelle verwenden. Der aktuelle Stand MUST nur bei mehr als 16 Wochen zählen und MUST NOT allein von den letzten vier Wochen abhängen.
 
-#### Scenario: Zuletzt wenig gelaufen, hohes Ziel
-- **GIVEN** der Nutzer lief zuletzt 37 km pro Woche, früher 69 km, und will in 16 Wochen einen Marathon in 2:55 laufen
-- **WHEN** der Plan erstellt wird
-- **THEN** führt der Rahmen bis auf mindestens 90 km pro Woche, mit Entlastungswochen und Taper
+#### Scenario: Genau 16 Wochen
+- **WHEN** ein Marathonplan für 2:50 über 16 Wochen erstellt wird
+- **THEN** startet der Rahmen bei etwa 63 km und erreicht in Woche 11 einmal 112 km, egal wie viel der Nutzer gerade läuft
+
+#### Scenario: Mehr Zeit
+- **GIVEN** der Nutzer läuft etwa 40 km pro Woche
+- **WHEN** der Plan 24 Wochen hat
+- **THEN** führen die ersten 8 Wochen gleichmäßig von 40 km an die erste Woche der Tabelle heran
+
+#### Scenario: Weniger Zeit
+- **WHEN** der Plan nur 10 Wochen hat
+- **THEN** gelten die letzten 10 Wochen der Tabelle
+
+### Requirement: Umfang sinnvoll verteilen
+Der Planer MUST die Zahl der Läufe aus dem Umfang der Woche ableiten, mit einem langen Lauf, harten Einheiten aus dem Katalog und höchstens 6 Läufen, außer der Nutzer legt etwas anderes fest.
+
+#### Scenario: Woche mit 63 km
+- **WHEN** eine Woche 63 km hat und keine Zahl von Lauftagen vorgegeben ist
+- **THEN** plant die KI etwa 5 Läufe
 
 ### Requirement: Wochenziel und Mindestlänge einhalten
 Bleibt eine Woche deutlich unter dem Wochenziel, das die KI nennt, MUST das System lockere und lange Läufe verlängern. Einheiten MUST NOT kürzer als die berechnete Mindestlänge sein (8 km, bei kleinem Umfang weniger), außer ein Wunsch verlangt es.
@@ -87,14 +102,19 @@ Bleibt eine Woche deutlich unter dem Wochenziel, das die KI nennt, MUST das Syst
 - **THEN** werden lockere Läufe länger, bis die Woche etwa 80 km hat; harte Einheiten bleiben unverändert
 
 ### Requirement: Ehrgeizige Ziele nach Bestätigung umsetzen
-Ist die Zielzeit gemessen an Prognose, Wochen und nötigem Umfang sehr ehrgeizig, MUST das System vor der Planung einmal darauf hinweisen und die Gründe in Zahlen nennen. Bestätigt der Nutzer, MUST der Plan anspruchsvoll auf genau diese Zielzeit ausgerichtet sein und MUST NOT abgeschwächt werden.
+Ist die Zielzeit gemessen an Prognose und Wochen sehr ehrgeizig oder startet der Plan deutlich über dem heutigen Umfang, MUST das System vor der Planung einmal darauf hinweisen und die Gründe in Zahlen nennen. Bestätigt der Nutzer, MUST der Plan anspruchsvoll auf genau diese Zielzeit ausgerichtet sein und MUST NOT abgeschwächt werden.
 
 #### Scenario: Ziel bestätigt
 - **GIVEN** die Prognose ist 3:20 und das Ziel 2:55 in 12 Wochen
 - **WHEN** der Nutzer den Plan erstellen lässt
-- **THEN** erscheint ein Hinweis mit Prognose, Abstand und nötigem Umfang
+- **THEN** erscheint ein Hinweis mit Prognose und Abstand
 - **WHEN** er „Ja, anspruchsvoll planen“ wählt
-- **THEN** entsteht der Plan für 2:55 mit schnellerer Steigerung
+- **THEN** entsteht der Plan für 2:55
+
+#### Scenario: Start weit über dem heutigen Umfang
+- **GIVEN** der Nutzer läuft zuletzt etwa 35 km pro Woche und will in 16 Wochen 2:50 laufen
+- **WHEN** er den Plan erstellen lässt
+- **THEN** nennt der Hinweis beide Umfänge, und nach der Bestätigung startet der Plan mit dem hohen Umfang
 
 #### Scenario: Realistisches Ziel
 - **WHEN** das Ziel zur Prognose und zum Umfang passt

@@ -21,6 +21,7 @@ export function renderPrompt(name: string, context: string, lang: Lang = 'de') {
     .replace(/{{TRAININGSPLANUNG}}/g, loadPrompt('trainingsplanung'))
     .replace(/{{DISTANZEN}}/g, loadPrompt('distanzen'))
     .replace(/{{EINHEITEN}}/g, loadPrompt('einheiten'))
+    .replace(/{{UMFANG}}/g, loadPrompt('umfang'))
     .replace(/{{WORKOUT_NOTATION}}/g, loadPrompt('workout-notation'))
     .replace(/{{KONTEXT}}/g, context || '(noch keine Daten)')
     .replace(/{{SPRACHE}}/g, lang === 'en' ? 'Englisch' : 'Deutsch, Du-Form')) + ANSWER_IN[lang];

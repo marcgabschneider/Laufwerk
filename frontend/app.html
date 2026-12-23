@@ -160,7 +160,8 @@ textarea{min-height:70px;resize:vertical}
 .chart[data-curve]{cursor:crosshair}
 .chart[data-curve]:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
 .chart svg{display:block;width:100%;height:auto;overflow:visible}
-.chart text{fill:var(--muted);font:11px var(--mono)}
+.chart text{fill:var(--muted);font:12px var(--mono)}
+.charts-l{align-content:start;grid-template-columns:minmax(0,1fr)}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.82rem;color:var(--ink-2)}
 .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
 .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--ground);font-size:.8rem;padding:6px 9px;border-radius:6px;white-space:nowrap;transform:translate(-50%,-110%);z-index:5;box-shadow:0 4px 14px rgb(0 0 0/.18)}
@@ -199,7 +200,6 @@ tr:last-child td{border-bottom:0}
 .day .km{font-family:var(--mono);font-size:.78rem;color:var(--ink-2)}
 .day.rest{cursor:default}
 .drop-on{outline:2px dashed var(--accent);outline-offset:-3px;background:var(--accent-soft)}
-@media (max-width:760px){.drag-hint{display:none}}
 .day.today-d .dn{color:var(--accent)}
 .day .bar{height:4px;border-radius:2px}
 .t-quality .bar{background:var(--z4)} .t-long .bar{background:var(--z2)} .t-easy .bar{background:var(--z1)} .t-recovery .bar{background:var(--good)} .t-race .bar{background:var(--accent)}

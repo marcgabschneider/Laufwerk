@@ -1,6 +1,7 @@
 (function () {
 'use strict';
 const E = window.RunEngine;
+E.useVolumes(window.UMFANG); // web/prompts/umfang.md
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -144,17 +145,28 @@ async function initCapabilities() {
 // ------------------------------------------------------------ charts (inline SVG)
 function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
 
+/** Charts are drawn in real pixels once their width is known (bindChart), so that text and lines keep their size on every screen */
+const DRAW = {};
+const chartBox = (id, H, draw) => { DRAW[id] = draw; return `<div class="chart" data-chart="${id}" style="height:${H}px"><div class="tip" hidden></div></div>`; };
+/** Labels under a chart: the last one always, before it only those with enough room. ticks: [{ x, t }] */
+function tickTexts(ticks, W, H) {
+  let next = Infinity;
+  return ticks.filter(k => k.t).reverse().map(k => { const x = Math.min(k.x, W - 20); if (next - x < 48) return ''; next = x; return `<text x="${x}" y="${H - 6}" text-anchor="middle">${esc(k.t)}</text>`; }).join('');
+}
 /** Line chart: series share one y-axis. rows: [{label, values:{key:val}}] */
 function lineChart(id, rows, series, opts = {}) {
-  const W = 640, H = opts.h || 220, L = 34, R = 12, T = 12, B = 24;
+  const legend = series.length > 1 ? `<div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : '', H = opts.h || 220;
+  return legend + chartBox(id, H, W => lineSvg(rows, series, opts, W, H));
+}
+function lineSvg(rows, series, opts, W, H) {
+  const L = 34, R = 12, T = 12, B = 24;
   const vals = rows.flatMap(r => series.map(s => r[s.key])).filter(v => v != null);
   const max = niceMax(Math.max(...vals, 1)), min = 0;
   const x = i => L + (W - L - R) * (rows.length > 1 ? i / (rows.length - 1) : 0.5);
   const y = v => T + (H - T - B) * (1 - (v - min) / (max - min));
   const ticks = [0, max / 2, max];
   let g = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)" stroke-width="1"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${fmtNum(t)}</text>`).join('');
-  const xt = [];
-  rows.forEach((r, i) => { if (r.tick) xt.push(`<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${esc(r.tick)}</text>`); });
+  const xt = tickTexts(rows.map((r, i) => ({ x: x(i), t: r.tick })), W, H);
   const paths = series.map(s => {
     const d = rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(r[s.key]).toFixed(1)}`).join('');
     const area = s.area ? `<path d="${d}L${x(rows.length - 1)},${y(0)}L${x(0)},${y(0)}Z" fill="${s.color}" opacity=".10"/>` : '';
@@ -162,13 +174,13 @@ function lineChart(id, rows, series, opts = {}) {
     return `${area}<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/><circle cx="${x(li)}" cy="${y(rows[li][s.key])}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`;
   }).join('');
   const baseline = `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/>`;
-  const legend = series.length > 1 ? `<div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
-  return `${legend}<div class="chart" data-chart="${id}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || '')}">${g}${baseline}${xt.join('')}${paths}<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--ink-2)" stroke-dasharray="3 3" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg><div class="tip" hidden></div></div>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || '')}">${g}${baseline}${xt}${paths}<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--ink-2)" stroke-dasharray="3 3" visibility="hidden"/></svg>`;
 }
 
 /** Bar chart; rows [{label, v, tick, color?, tip}] */
-function barChart(id, rows, opts = {}) {
-  const W = 640, H = opts.h || 180, L = 34, R = 8, T = 10, B = 24;
+const barChart = (id, rows, opts = {}) => chartBox(id, opts.h || 180, W => barSvg(rows, opts, W, opts.h || 180));
+function barSvg(rows, opts, W, H) {
+  const L = 34, R = 8, T = 10, B = 24;
   const hasNeg = rows.some(r => r.v < 0);
   const maxAbs = niceMax(Math.max(...rows.map(r => Math.abs(r.v)), 1));
   const min = hasNeg ? -maxAbs : 0, max = maxAbs;
@@ -184,18 +196,25 @@ function barChart(id, rows, opts = {}) {
     const d = h < 0.5 ? '' : up
       ? `M${x0},${y0 + h}V${y0 + rad}Q${x0},${y0} ${x0 + rad},${y0}H${x0 + w - rad}Q${x0 + w},${y0} ${x0 + w},${y0 + rad}V${y0 + h}Z`
       : `M${x0},${y(0)}V${y(0) + h - rad}Q${x0},${y(0) + h} ${x0 + rad},${y(0) + h}H${x0 + w - rad}Q${x0 + w},${y(0) + h} ${x0 + w},${y(0) + h - rad}V${y(0)}Z`;
-    return `<path d="${d}" fill="${r.color || 'var(--s1)'}"/>${r.tick ? `<text x="${x0 + w / 2}" y="${H - 6}" text-anchor="middle">${esc(r.tick)}</text>` : ''}`;
-  }).join('');
-  return `<div class="chart" data-chart="${id}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || '')}">${g}${bars}<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg><div class="tip" hidden></div></div>`;
+    return `<path d="${d}" fill="${r.color || 'var(--s1)'}"/>`;
+  }).join('') + tickTexts(rows.map((r, i) => ({ x: L + (i + 0.5) * bw, t: r.tick })), W, H);
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || '')}">${g}${bars}<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/></svg>`;
 }
 
 const CHART_DATA = {};
 function bindChart(id, rows, fmt, n) {
   const el = document.querySelector(`[data-chart="${id}"]`); if (!el) return;
-  const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), xh = svg.querySelector('.xh');
-  const W = 640, L = 34, R = id.startsWith('bar') ? 8 : 12;
+  const tip = el.querySelector('.tip'), L = 34, R = id.startsWith('bar') ? 8 : 12;
+  let W = 0, xh = null;
+  const draw = () => {
+    if (!el.clientWidth || el.clientWidth === W) return;
+    W = el.clientWidth; tip.hidden = true;
+    const old = el.querySelector('svg'); if (old) old.remove();
+    el.insertAdjacentHTML('afterbegin', DRAW[id](W)); xh = el.querySelector('.xh');
+  };
+  draw(); new ResizeObserver(draw).observe(el);
   const move = ev => {
-    const r = svg.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
     const px = (ev.clientX - r.left) / r.width * W;
     let i;
     if (n === 'bar') i = Math.floor((px - L) / ((W - L - R) / rows.length));
@@ -209,8 +228,8 @@ function bindChart(id, rows, fmt, n) {
     tip.style.left = Math.min(Math.max(left, 70), r.width - 70) + 'px';
     tip.style.top = '14px';
   };
-  svg.addEventListener('pointermove', move);
-  svg.addEventListener('pointerleave', () => { tip.hidden = true; if (xh) xh.setAttribute('visibility', 'hidden'); });
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerleave', () => { tip.hidden = true; if (xh) xh.setAttribute('visibility', 'hidden'); });
 }
 // ------------------------------------------------------------ helpers for workouts
 function zonesNow() { return S.derived && S.derived.zones; }
@@ -352,7 +371,7 @@ function viewHeute() {
   const wk = D.weekly;
   const wkRows = wk.map((w, i) => ({ v: w.km, tick: i % 2 === 0 || i === wk.length - 1 ? fmtDate(w.week, { day: '2-digit', month: '2-digit' }) : '', color: i === wk.length - 1 ? 'var(--accent)' : 'var(--s1)', w }));
   CHART_DATA.wk = wkRows;
-  const weekCard = `<div class="card"><div class="card-h"><h3>Wochenumfang</h3><span class="small muted">km · 16 Wochen</span></div>${barChart('bar-wk', wkRows, { h: 170, label: 'Wochenkilometer' })}</div>`;
+  const weekCard = `<div class="card"><div class="card-h"><h3>Wochenumfang</h3><span class="small muted">km · 16 Wochen</span></div>${barChart('bar-wk', wkRows, { h: 240, label: 'Wochenkilometer' })}</div>`;
   const perfCard = D.perf ? `<div class="card"><div class="card-h"><h3>Leistung &amp; Prognosen</h3></div>
       <div class="metrics" style="margin-bottom:12px">
         <div class="metric"><span class="eyebrow">Schwellenpace</span><span class="v num" id="threshold" style="font-size:1.6rem">${E.fmtPace(D.zones.anchors.lt2Pace)}<small>/km</small></span><span class="d">Tempo, das du etwa eine Stunde halten kannst.</span></div>
@@ -385,8 +404,7 @@ function viewHeute() {
     ${hero}
     ${kraftToday ? `<div class="card row" style="justify-content:space-between"><span><span class="eyebrow">Krafttraining heute</span><br><b>${esc(kraftToday.title)}</b> <span class="small mono">${kraftToday.min} min</span></span><button class="btn" data-act="kraft" data-date="${TODAY}">Ansehen</button></div>` : ''}
     ${metrics}
-    <div class="grid g2">${weekCard}${distCard}</div>
-    ${fitChart}
+    <div class="grid g2"><div class="grid charts-l">${weekCard}${distCard}</div>${fitChart}</div>
     <div class="grid g2">${perfCard}${zoneCard}</div>`;
 }
 
@@ -481,7 +499,6 @@ function viewPlan() {
     ${P.aiSummary ? `<p class="small ink2" style="margin-top:12px">${esc(P.aiSummary)}</p>` : ''}
   </section>
   ${hiddenCount ? `<button class="btn ghost" data-act="toggle-past">${hiddenCount} vergangene Woche(n) anzeigen</button>` : W.showPast && curIdx > 0 ? `<button class="btn ghost" data-act="toggle-past">Vergangene Wochen ausblenden</button>` : ''}
-  <p class="small muted drag-hint">Einheit mit der Maus auf einen anderen Tag ziehen, um sie zu verschieben. Liegt dort schon eine, werden beide getauscht.</p>
   <div class="stack" style="gap:14px">${weeks.map(({ w, i }) => weekHtml(w, i === curIdx)).join('')}</div>`;
 }
 
@@ -765,13 +782,13 @@ Antwort nur als JSON: {"targetTime":"h:mm:ss oder mm:ss","text":"…"}`, { mode:
   if (!(time > 0)) throw { code: 'invalid_json', message: 'no target' };
   return { time, text: String(r.text || '').slice(0, 400) };
 }
-/** Very ambitious target time: the reasons in numbers, otherwise ''. Said once; when confirmed, the plan goes for it (bold) */
+/** Very ambitious target time or a start well above the current volume: the reasons in numbers, otherwise ''. Said once; when confirmed, the plan goes for it (bold) */
 function hardGoal(goal) {
-  const n = planWeeks(goal).length, pred = predictedFor(goal), c = E.goalCheck(goal, pred, E.trainingBase(S.activities, TODAY), n);
-  return !c.hard ? '' : [`${E.fmtTime(goal.targetTime)} sind sehr ehrgeizig.`,
+  const n = planWeeks(goal).length, pred = predictedFor(goal), base = E.trainingBase(S.activities, TODAY), c = E.goalCheck(goal, pred, base && base.weekKm, n);
+  return !c.hard ? '' : [c.fast ? `${E.fmtTime(goal.targetTime)} sind sehr ehrgeizig.` : '',
     c.fast ? `Deine Prognose liegt gerade bei ${E.fmtTime(pred)}. Das Ziel ist ${fmtNum(c.gap * 100)} % schneller, in ${n} Wochen.` : '',
-    c.far ? `Dafür wären in der Spitze etwa ${c.peak.low}–${c.peak.high} km pro Woche nötig, normal gesteigert kämst du auf etwa ${fmtNum(c.reachKm)} km.` : '',
-    'Wenn du es trotzdem willst, wird der Plan entsprechend anspruchsvoll: schnellere Steigerung, mehr Umfang und damit auch mehr Verletzungsrisiko.'].filter(Boolean).join(' ');
+    !c.jump ? '' : base ? `Der Plan startet direkt mit etwa ${c.startKm} km pro Woche, zuletzt waren es bei dir etwa ${fmtNum(base.weekKm)} km.` : `Der Plan startet direkt mit etwa ${c.startKm} km pro Woche, von dir sind noch keine Läufe bekannt.`,
+    'Damit steigt das Verletzungsrisiko. Wenn du es trotzdem willst, wird der Plan so angesetzt; danach kannst du ihn mit dem Coach anpassen.'].filter(Boolean).join(' ');
 }
 /** AI days of one week -> plan days (invalid notation is dropped and listed in bad) */
 function toDays(aw, start, goal, bad) {
@@ -795,17 +812,18 @@ const PH = { recovery: 'Regeneration', base: 'Grundlage', build: 'Aufbau', speci
 const PLAN_JSON = `{"summary":"3–5 Sätze: Plan-Logik, Umfangsverlauf, wie Wünsche und Zeitfenster umgesetzt sind","rpPace":"m:ss","weeks":[{"index":1,"phase":"recovery|base|build|specific|taper","phaseLabel":"kurzer Name","targetKm":0,"down":false,"days":[{"dow":0,"type":"easy|long|quality|recovery|race","title":"…","dsl":"…","notes":"1 Satz Zweck/Ausführung, bei langen Läufen dazu Verpflegung"}],"strength":[{"dow":1,"title":"…","min":40,"exercises":"Übung 3×8; Übung …"}]}]}
 dow: 0=Mo … 6=So. Nur Lauftage in "days". "strength" nur, wenn Krafttraining gewünscht ist, sonst weglassen.`;
 /** Goal, form and habits of the athlete for the planning AI. o = { wish, days, longDay, strength, bold } */
-function planFacts(goal, o) {
-  const pace = E.racePaces(goal.distance, goal.targetTime / (goal.distance / 1000)), pred = predictedFor(goal), base = E.trainingBase(S.activities, TODAY), peak = E.peakVolume(goal.distance, goal.targetTime), from = d => E.isoDate(E.addDays(TODAY, -d));
+function planFacts(goal, o, minKm) {
+  const pace = E.racePaces(goal.distance, goal.targetTime / (goal.distance / 1000)), pred = predictedFor(goal), from = d => E.isoDate(E.addDays(TODAY, -d));
   const recent = S.activities.filter(a => a.date >= from(28)).map(a => `${a.date} ${SPORT_DE[a.sport] || a.sport} ${a.name || ''} · ${fmtNum(a.distance / 1000, 1)} km · ${E.fmtTime(a.duration)}${a.sport === 'run' && a.distance ? ' · ' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km' : ''}${a.hr ? ' · HF ' + Math.round(a.hr) : ''}`).join('\n');
   const l30 = Math.max(0, ...S.activities.filter(a => a.sport === 'run' && a.date >= from(30)).map(a => a.distance / 1000));
   const av = Array.isArray(S.profile.availability) ? S.profile.availability.map((v, i) => `${DOW_LONG[i]}: ${AV_LABEL[v] || 'flexibel'}`).join(', ') + ' (relativ: längere Einheiten auf Tage mit viel Zeit, kürzere auf Tage mit wenig Zeit; „wenig“ ist keine feste Grenze; „keine“ = kein Lauf)' : 'nicht angegeben';
   return `ZIEL: ${goal.name}, ${E.distLabel(goal.distance)} am ${goal.raceDate} (${DOW_LONG[E.dowMon(goal.raceDate)]}).
 ZIELZEIT: ${E.fmtTime(goal.targetTime)} (${E.fmtPace(goal.targetTime / (goal.distance / 1000))}/km).
 HALBMARATHONTEMPO (HMT): ${E.fmtPace(pace.HMT)}/km. MARATHONTEMPO (MT): ${E.fmtPace(pace.MT)}/km, passend zur Zielzeit.
-SPITZENUMFANG FÜR DIESE ZIELZEIT: ${peak.low}–${peak.high} km pro Woche, üblich mit ${peak.days} Lauftagen.
+SPITZENUMFANG FÜR DIESE ZIELZEIT: ${Math.max(...E.volumeRow(goal.distance, goal.targetTime))} km in der stärksten Woche.
 ${pred ? `PROGNOSE aus aktueller Form: ${E.fmtTime(pred)} (${E.fmtPace(pred / (goal.distance / 1000))}/km).\n` : ''}${o.bold ? 'EHRGEIZIGES ZIEL, BESTÄTIGT: Der Athlet kennt Risiko und Abstand zur Prognose und will es trotzdem. Plane voll auf die Zielzeit.\n' : ''}PLANSTART: ${goal.startDate}. Tage vor dem Planstart weglassen.
-${base ? `KÜRZESTER LAUF: ${fmtNum(base.minKm, 1)} km mit Ein- und Auslaufen. Lieber einen Lauf weniger als mehrere kurze; kürzer nur, wenn ein Wunsch es verlangt.\n` : ''}LAUFTAGE PRO WOCHE: ${o.days || 'nicht festgelegt – du entscheidest'}.
+KÜRZESTER LAUF: ${fmtNum(minKm, 1)} km mit Ein- und Auslaufen. Lieber einen Lauf weniger als mehrere kurze; kürzer nur, wenn ein Wunsch es verlangt.
+LAUFTAGE PRO WOCHE: ${o.days || 'nicht festgelegt – du entscheidest nach dem Wochenumfang'}.
 BEVORZUGTER TAG FÜR DEN LANGEN LAUF: ${DOW_LONG[o.longDay != null ? o.longDay : 6]}.
 KRAFTTRAINING PRO WOCHE: ${o.strength ? o.strength + '-mal' : 'keines, außer ein Wunsch verlangt es'}.
 ZEIT PRO WOCHENTAG: ${av}
@@ -836,15 +854,16 @@ const writing = say => ({ text }) => { const n = (text.match(/"index"|"date"/g) 
  *  Used by the form and by the coach. o = facts for planFacts + { signal, say }; returns the sessions with invalid notation */
 async function createPlan(goal, o) {
   const cal = planWeeks(goal), total = cal.length, rpGoal = goal.targetTime / (goal.distance / 1000), base = E.trainingBase(S.activities, TODAY), kmOf = kmWith(rpGoal);
-  const frame = base ? E.volumeFrame(base, total, { distance: goal.distance, peak: E.peakVolume(goal.distance, goal.targetTime), bold: o.bold }) : [];
+  const frame = E.volumeFrame(goal, total, base && base.weekKm), minKm = E.shortestRun(frame[0].km);
+  if (total > 1) frame[0].km = Math.round(frame[0].km * (7 - E.dowMon(goal.startDate)) / 7); // start in the middle of a week
   const alone = singleDays().filter(d => d.date >= goal.startDate && d.date <= goal.raceDate);
   o.say('KI schreibt deinen Plan … das dauert ein paar Minuten');
   const res = await CAP.sample.json(`Erstelle einen vollständigen, individuellen Lauf-Trainingsplan, der die ZIELZEIT erreichbar macht.
 
-${planFacts(goal, o)}
+${planFacts(goal, o, minKm)}
 ${alone.length ? `\nSCHON GEPLANT (einzelne Einheiten, möglichst an diesen Tagen übernehmen): ${alone.map(d => `${d.date} ${d.title}: ${d.dsl}`).join(' | ')}\n` : ''}
-KALENDER (fest, ${total} Wochen, Woche beginnt montags)${frame.length ? ' mit UMFANGSRAHMEN (Zielumfang je Woche)' : ''}:
-${cal.map((d, i) => `W${i + 1}: ${d}${!frame[i] ? '' : frame[i].race ? ' · Rennwoche' : ` · Ziel ${frame[i].km} km${frame[i].relief ? ' (Entlastung)' : frame[i].taper ? ' (Taper)' : ''}`}`).join('\n')}
+KALENDER (fest, ${total} Wochen, Woche beginnt montags) mit UMFANGSRAHMEN (Zielumfang je Woche):
+${cal.map((d, i) => `W${i + 1}: ${d} · Ziel ${frame[i].km} km${frame[i].race ? ' und das Rennen (Rennwoche)' : frame[i].relief ? ' (Entlastung)' : frame[i].taper ? ' (Taper)' : ''}`).join('\n')}
 
 ANTWORT: ausschließlich JSON, ohne Text davor oder danach:
 ${PLAN_JSON}
@@ -853,17 +872,17 @@ Der Wettkampf am ${goal.raceDate} ist eine Einheit mit type "race". Alle ${total
   const weeks = cal.map((start, i) => {
     const aw = ai(i), days = toDays(aw, start, goal, bad), phase = PH[aw.phase] ? aw.phase : 'build';
     // slightly too short sessions are slips of the AI; much shorter ones were asked for as a wish
-    if (base) days.forEach(d => { if (d.type !== 'race' && kmOf(d.dsl) > base.minKm - 2) d.dsl = E.fillShort(d.dsl, base.minKm, d.type === 'easy' || d.type === 'recovery', kmOf); });
+    days.forEach(d => { if (d.type !== 'race' && kmOf(d.dsl) > minKm - 2) d.dsl = E.fillShort(d.dsl, minKm, d.type === 'easy' || d.type === 'recovery', kmOf); });
     return { index: i + 1, start, phase, phaseLabel: String(aw.phaseLabel || PH[phase]).slice(0, 30), targetKm: Number(aw.targetKm) || null, down: !!aw.down, days };
   });
   if (!weeks.some(w => w.days.length)) throw { code: 'invalid_json', message: 'leer' };
   if (o.days !== 7) E.ensureRestDay(weeks, S.profile.availability, kmOf);
   // the AI often writes less than it announces: up to its own target, so that weeks it made shorter on purpose (holiday) stay
-  weeks.forEach((w, i) => { if (w.targetKm && frame[i] && !frame[i].race && w.days.reduce((s, d) => s + kmOf(d.dsl), 0) < 0.95 * w.targetKm) E.fitWeek(w.days, Math.min(w.targetKm, frame[i].km * 1.1), kmOf, base.minKm); });
+  weeks.forEach((w, i) => { if (w.targetKm && !frame[i].race && w.days.reduce((s, d) => s + kmOf(d.dsl), 0) < 0.95 * w.targetKm) E.fitWeek(w.days, Math.min(w.targetKm, frame[i].km * 1.1), kmOf, minKm); });
   const rpIn = E.parseTime(String(res.rpPace || '')), summary = String(res.summary || '');
   const plan = {
     id: 'p' + Date.now().toString(36), createdAt: new Date().toISOString(), source: 'ai',
-    goal: Object.assign({}, goal), rpPace: rpIn > 120 && rpIn < 900 ? rpIn : rpGoal, predicted: predictedFor(goal),
+    goal: Object.assign({}, goal), minKm, rpPace: rpIn > 120 && rpIn < 900 ? rpIn : rpGoal, predicted: predictedFor(goal),
     mode: null, modeLabel: 'Zielzeit', wishes: { days: o.days || null, longDay: o.longDay ?? null, strength: o.strength || null, bold: !!o.bold, wish: o.wish || '' },
     aiSummary: summary.slice(0, 2500),
     skeleton: { phases: [], reasons: [summary], startMon: cal[0], total }, weeks
@@ -911,10 +930,11 @@ function planRange(from, to) {
   if (!weeks.length) throw new Error('In diesem Zeitraum liegt keine kommende Woche des Plans');
   return { weeks, free: d => d >= a && d <= b && !doneFor(d).length };
 }
+const planMinKm = () => S.plan.minKm || (E.trainingBase(S.activities, TODAY) || { minKm: 5 }).minKm;
 /** More or less volume without the AI: easy and long runs change, sessions with pace stay */
 function changeVolume({ percent, from, to }) {
   const p = Number(percent); if (!p || Math.abs(p) > 100) throw new Error('percent zwischen -100 und 100 angeben, zum Beispiel 10');
-  const { weeks, free } = planRange(from, to), kmOf = kmWith(rpPace()), minKm = (E.trainingBase(S.activities, TODAY) || { minKm: 5 }).minKm;
+  const { weeks, free } = planRange(from, to), kmOf = kmWith(rpPace()), minKm = planMinKm();
   const out = weeks.filter(w => !w.days.some(d => d.date === S.plan.goal.raceDate)).map(w => { // smaller races before the goal do not matter
     const open = w.days.filter(d => free(d.date)), before = w.estKm, was = open.reduce((s, d) => s + kmOf(d.dsl), 0), want = was * (1 + p / 100);
     if (!was) return null;
@@ -939,7 +959,7 @@ async function changePlan({ wish, from, to, target_time }, signal, say) {
 ÄNDERUNGSWUNSCH (verbindlich): ${String(wish).trim()}
 Setz ihn in jeder betroffenen Woche vollständig um, auch wenn er von Prinzipien, Richtwerten oder früheren Wünschen abweicht. Bedenken gehören nur in "summary". Was der Wunsch nicht berührt, übernimmst du unverändert.${time ? ' Die Zielzeit ist neu: Schreib feste Paces für Halbmarathon- und Marathontempo wieder als HMT und MT.' : ''}
 
-${planFacts(goal, o)}
+${planFacts(goal, o, planMinKm())}
 
 BISHERIGER PLAN, zu ändernde Wochen ${weeks[0].index} bis ${weeks[weeks.length - 1].index} (heute ist ${TODAY}; Tage davor und schon gelaufene bleiben, wie sie sind):
 ${compactPlan({ weeks })}

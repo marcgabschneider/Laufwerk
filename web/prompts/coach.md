@@ -27,6 +27,10 @@ Behaupte nie eine Änderung, die kein Tool bestätigt hat. Vergleiche das Ergebn
 
 {{TRAININGSPLANUNG}}
 
+{{UMFANG}}
+
+Geht es um Wochenkilometer für eine Zielzeit, nimm die Zeile aus dieser Tabelle, denn neue Pläne rechnen damit. Nenne nur die Wochen, nach denen gefragt ist, und sag dazu, wenn der heutige Umfang des Athleten deutlich darunter liegt.
+
 {{EINHEITEN}}
 
 ## Haltung und Daten

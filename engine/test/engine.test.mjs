@@ -1,7 +1,10 @@
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const E = createRequire(import.meta.url)('../runengine.js');
+const volumes = fs.readFileSync(new URL('../../web/prompts/umfang.md', import.meta.url), 'utf8');
+E.useVolumes(volumes);
 const TODAY = '2026-09-28';
 
 test('critical speed from two efforts', () => {
@@ -160,30 +163,43 @@ test('training base: not only the last 4 weeks count', () => {
   assert.equal(b.provenKm, 60); assert.ok(b.weekKm > 45 && b.weekKm < 50, String(b.weekKm)); // mean of 12 weeks, not 25
 });
 
-test('peak volume follows the target time, other distances by the nearest one', () => {
-  assert.deepEqual(E.peakVolume(42195, 170 * 60), { low: 100, high: 130, days: '6' });
-  assert.deepEqual(E.peakVolume(42195, 175 * 60), { low: 90, high: 120, days: '6' });
-  assert.equal(E.peakVolume(42195, 120 * 60).high, 140); assert.equal(E.peakVolume(5000, 45 * 60).low, 20); // outside the table: its ends
-  const p = E.peakVolume(15000, 60 * 60); assert.ok(p.low > 70 && p.high < 105, JSON.stringify(p));
+test('volume table: 16 weeks for every target time, +10 % in a block, every 4th week -25 %, one peak, then less', () => {
+  const rows = [...volumes.matchAll(/^\| (\d+:\d\d) \|(.*)\|$/gm)].map(m => ({ time: m[1], km: m[2].split('|').map(Number) })), marathon = rows.slice(0, 19);
+  assert.deepEqual(marathon.map(r => r.time), Array.from({ length: 19 }, (_, i) => `${2 + Math.floor((30 + i * 5) / 60)}:${String((30 + i * 5) % 60).padStart(2, '0')}`));
+  for (const { time, km } of rows) {
+    const near = (a, b) => assert.ok(Math.abs(a - b) <= 1.2, `${time}: ${km}`);
+    assert.equal(km.length, 16); assert.ok(km.every(k => k > 0)); assert.equal(km.indexOf(Math.max(...km)), 10); assert.equal(km.filter(k => k === km[10]).length, 1);
+    [1, 2, 5, 6, 9, 10].forEach(i => near(km[i], km[i - 1] * 1.1)); [3, 7, 11].forEach(i => near(km[i], km[i - 1] * 0.75)); [4, 8].forEach(i => assert.equal(km[i], km[i - 2]));
+    assert.ok(km[12] > km[13] && km[13] > km[14] && km[14] > km[15], `${time}: ${km}`);
+  }
+  marathon.slice(1).forEach((r, i) => assert.ok(r.km[10] < marathon[i].km[10], r.time)); // slower target, less volume
 });
 
-test('volume frame leads to the peak of the goal, with relief, taper and race week; faster when confirmed', () => {
-  const base = { weekKm: 41, provenKm: 69 }, goal = { distance: 42195, peak: { low: 90, high: 120 } };
-  const f = E.volumeFrame(base, 16, goal), g = E.volumeFrame(base, 16, { ...goal, bold: true }), peak = x => Math.max(...x.map(w => w.km || 0));
-  assert.deepEqual(f.map((w, i) => w.relief ? i : -1).filter(i => i >= 0), [3, 7, 11]);
-  assert.deepEqual(f.slice(-3).map(w => w.race ? 'race' : w.taper ? 'taper' : 'build'), ['taper', 'taper', 'race']);
-  assert.ok(peak(f) >= 90 && peak(f) <= 120 && peak(g) > peak(f), `${peak(f)} ${peak(g)}`);
-  assert.ok(g[1].km > f[1].km);
-  assert.ok(E.volumeFrame({ weekKm: 90, provenKm: 95 }, 8, { distance: 5000, peak: { low: 50, high: 70 } }).filter(w => w.km && !w.relief).every(w => w.km === 90), 'who runs more already keeps it');
-  for (let n = 1; n <= 30; n++) for (const distance of [5000, 21097.5, 42195]) { const x = E.volumeFrame(base, n, { ...goal, distance }); assert.equal(x.length, n); assert.ok(x[n - 1].race && x.slice(0, -1).every(w => w.km > 0), `${n} weeks`); }
+test('volume by target time: rows as written, between them the mean, outside their ends, other distances by the nearest one', () => {
+  assert.deepEqual(E.volumeRow(42195, 170 * 60), [63, 70, 76, 57, 76, 84, 93, 69, 93, 102, 112, 84, 106, 90, 67, 34]);
+  assert.equal(E.volumeRow(42195, 172.5 * 60)[10], 107);
+  assert.equal(E.volumeRow(42195, 120 * 60)[10], 140); assert.equal(E.volumeRow(5000, 45 * 60)[10], 25);
+  const p = E.volumeRow(15000, 60 * 60)[10]; assert.ok(p > 70 && p < 105, String(p));
 });
 
-test('ambitious goals are recognised with their reasons', () => {
-  const base = { weekKm: 40, provenKm: 45 };
-  const hard = E.goalCheck({ distance: 42195, targetTime: 175 * 60 }, 200 * 60, base, 8);
-  assert.ok(hard.hard && hard.fast && hard.far && hard.reachKm < 90);
-  assert.equal(E.goalCheck({ distance: 42195, targetTime: 232 * 60 }, 235 * 60, base, 16).hard, false);
-  assert.equal(E.goalCheck({ distance: 10000, targetTime: 45 * 60 }, null, null, 10).hard, false); // nothing known
+test('volume frame: counted back from the race, high from the start; only more than 16 weeks lead in', () => {
+  const goal = { distance: 42195, targetTime: 170 * 60 }, row = E.volumeRow(goal.distance, goal.targetTime), km = f => f.map(w => w.km), at = (f, k) => f.map((w, i) => w[k] ? i : -1).filter(i => i >= 0);
+  const f = E.volumeFrame(goal, 16, 30);
+  assert.deepEqual(km(f), row); assert.deepEqual(at(f, 'relief'), [3, 7, 11]); assert.deepEqual(at(f, 'taper'), [13, 14]); assert.deepEqual(at(f, 'race'), [15]);
+  assert.deepEqual(km(E.volumeFrame(goal, 10, 30)), row.slice(6));
+  const long = E.volumeFrame(goal, 24, 40), lead = long.slice(0, 8);
+  assert.deepEqual(km(long).slice(8), row); assert.deepEqual(at(lead, 'relief'), [3, 7]);
+  const up = lead.filter(w => !w.relief).map(w => w.km); assert.ok(up[0] > 40 && up[5] < 63 && up.every((k, i) => !i || k > up[i - 1]), String(up));
+  assert.ok(km(E.volumeFrame(goal, 20, 90)).slice(0, 3).every(k => k === 63), 'who runs more already does not need to be led there');
+  for (let n = 1; n <= 30; n++) for (const distance of [5000, 21097.5, 42195]) for (const now of [null, 5, 60]) { const x = E.volumeFrame({ distance, targetTime: distance / 4 }, n, now); assert.equal(x.length, n); assert.ok(x[n - 1].race && x.every(w => w.km > 0), `${n} weeks`); }
+});
+
+test('ambitious goals and a high start are recognised with their reasons', () => {
+  const m = min => ({ distance: 42195, targetTime: min * 60 });
+  const hard = E.goalCheck(m(175), 200 * 60, 40, 8); assert.ok(hard.fast && hard.jump && hard.hard);
+  const jump = E.goalCheck(m(170), 172 * 60, 35, 16); assert.ok(!jump.fast && jump.jump && jump.startKm === 63);
+  assert.equal(E.goalCheck(m(170), 172 * 60, 60, 16).hard, false); assert.equal(E.goalCheck(m(170), 172 * 60, 35, 26).hard, false); // time to be led there
+  assert.equal(E.goalCheck(m(170), null, null, 16).jump, true); assert.equal(E.goalCheck({ distance: 5000, targetTime: 30 * 60 }, null, null, 16).hard, false); // nothing known
 });
 
 test('week to its target: easy and long runs change, sessions with pace stay', () => {

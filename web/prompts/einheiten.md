@@ -4,7 +4,7 @@ Harte Einheiten und lange Läufe mit Tempo kommen aus dem Katalog der Distanz, d
 
 - **Kern** gehört in jeden Plan, der lang genug ist. Die übrigen wechseln sich damit ab.
 - **Phase:** G Grundlage · A Aufbau · S wettkampfspezifisch. Im Taper gelten die Angaben der Distanz.
-- **Steigerung:** Dieselbe Einheit kommt alle 2–3 Wochen eine Stufe weiter wieder, vom Einstieg zur Spitze. Zwischenstufen sind erlaubt. Wer im unteren Bereich des Spitzenumfangs läuft oder neu im Tempotraining ist, endet auf halbem Weg; die Spitze ist für den oberen Bereich. In Entlastungswochen nur der Einstieg, nie eine neue oder die höchste Stufe.
+- **Steigerung:** Dieselbe Einheit kommt alle 2–3 Wochen eine Stufe weiter wieder, vom Einstieg zur Spitze. Zwischenstufen sind erlaubt. Bei kleinem Spitzenumfang (Marathon unter 75 km, Halbmarathon unter 60 km, 10 km unter 50 km, 5 km unter 35 km) oder wenn der Athlet neu im Tempotraining ist, endet sie auf halbem Weg. In Entlastungswochen nur der Einstieg, nie eine neue oder die höchste Stufe.
 - **Titel** der Einheit = Name aus dem Katalog, dahinter die Ausführung: „Marathonblöcke 3 × 20 min“.
 - Pace, Ein- und Auslaufen passt du an den Athleten an. Eine andere Einheit nur bei Wunsch, Beschwerden oder wenig Zeit am Tag, dann mit gleichem Zweck.
 - **Tempodauerlauf:** lange am Stück in gleichmäßigem, zügigem Tempo (Z3), ohne Pause und ohne Endspurt. Zählt als harte Einheit.
