@@ -12,8 +12,8 @@
 
 ## 3. Website
 
-- [ ] 3.1 Englisches Video und englische Bilder
-- [ ] 3.2 Alle Texte der Website zweisprachig
+- [x] 3.1 Englisches Video und englische Bilder
+- [x] 3.2 Alle Texte der Website zweisprachig
 
 ## 4. Prüfung
 

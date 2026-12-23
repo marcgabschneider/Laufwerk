@@ -2,7 +2,7 @@
 
 # Laufwerk
 
-A running dashboard with an AI coach for your own computer: it shows your runs, builds a training plan with you and sends the workouts to your watch. The app itself is in German.
+A running dashboard with an AI coach for your own computer: it shows your runs, builds a training plan with you and sends the workouts to your watch. The app speaks German and English (English from the next version on).
 
 It is built with Next.js and Electron. Training data comes for free from [Intervals.icu](https://intervals.icu) (Garmin, Coros, Polar, Suunto and others). The coach uses your own ChatGPT, Claude or Gemini account.
 

@@ -138,7 +138,7 @@ const EN = {
   'Apple-Chip (M1 und neuer)': 'Apple chip (M1 and newer)',
   'GitHub-Repo': 'GitHub repo',
   'Quellcode ansehen': 'View the source code',
-  'Kostenlos und quelloffen.': 'Free and open source. The app itself is in German.',
+  'Kostenlos und quelloffen.': 'Free and open source. The app speaks English from the next version on, the current download is still in German.',
   'Version für Macs mit Intel-Chip': 'Version for Macs with an Intel chip',
   'Laufwerk im Überblick': 'Laufwerk at a glance',
   'Kurzfilm ohne Ton: Laufen, Uhr, Trainingsplanung und Laufwerk am Bildschirm': 'Short silent film: running, a watch, training planning and Laufwerk on screen',
@@ -149,7 +149,7 @@ const EN = {
   'Keine Zeit am Samstag? Müde Beine? Sag es ihm. Er verschiebt, ändert oder streicht die Einheit, auf Wunsch auch ganz ohne Trainingsplan. Seine letzte Änderung nimmst du mit einem Klick zurück.': 'No time on Saturday? Tired legs? Just say so. The coach moves, changes or drops the workout, and can plan single workouts without a training plan too. You can undo its last change with one click.',
   'Aufnahme: Der Coach ändert eine Einheit im Kalender': 'Recording: the coach changes a workout in the calendar',
   'Vom Kalender auf die Uhr': 'From the calendar to your watch',
-  'Geplantes und Gelaufenes stehen nebeneinander. Ein Klick auf „Synchronisieren“ sendet die nächsten 14 Tage über Intervals.icu an deine Uhr, mit Pace-Vorgaben für jeden Abschnitt.': 'Planned and completed runs sit side by side. One click on “Synchronisieren” (sync) sends the next 14 days to your watch via Intervals.icu, with pace targets for every section.',
+  'Geplantes und Gelaufenes stehen nebeneinander. Ein Klick auf „Synchronisieren“ sendet die nächsten 14 Tage über Intervals.icu an deine Uhr, mit Pace-Vorgaben für jeden Abschnitt.': 'Planned and completed runs sit side by side. One click on “Sync” sends the next 14 days to your watch via Intervals.icu, with pace targets for every section.',
   'Kalender mit gelaufenen und geplanten Einheiten': 'Calendar with completed and planned workouts',
   'Sieh, wie fit du bist': 'See how fit you are',
   'Fitness, Ermüdung und Form, Wochenumfänge, Pace-Zonen und Prognosen von 5 km bis Marathon. Neue Bestzeiten erkennt Laufwerk von selbst.': 'Fitness, fatigue and form, weekly mileage, pace zones and race predictions from 5 km to the marathon. Laufwerk spots new personal bests by itself.',
@@ -183,8 +183,16 @@ const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
 for (let n; n = walk.nextNode();) { const t = n; collect(() => t.data, v => t.data = v); }
 for (const a of ['alt', 'aria-label']) document.querySelectorAll(`[${a}]`).forEach(e => collect(() => e.getAttribute(a), v => e.setAttribute(a, v)));
 collect(() => document.title, v => document.title = v);
+// pictures and films of the app exist in both languages, the English ones are in media/en
+const media = document.querySelectorAll('main img, main video');
+const setMedia = l => media.forEach(e => {
+  const src = e.querySelector('source') || e, to = u => u.replace(/media\/(en\/)?/, l === 'en' ? 'media/en/' : 'media/'), url = src.getAttribute('src');
+  if (to(url) === url) return;
+  const on = e.paused === false; src.setAttribute('src', to(url));
+  if (e.poster) { e.setAttribute('poster', to(e.getAttribute('poster'))); e.load(); if (on) e.play().catch(() => {}); }
+});
 const langs = document.querySelectorAll('.lang button');
-const setLang = l => { document.documentElement.lang = l; texts.forEach(f => f(l)); langs.forEach(b => b.setAttribute('aria-pressed', b.lang === l)); };
+const setLang = l => { document.documentElement.lang = l; texts.forEach(f => f(l)); setMedia(l); langs.forEach(b => b.setAttribute('aria-pressed', b.lang === l)); };
 langs.forEach(b => b.onclick = () => { setLang(b.lang); try { localStorage.setItem('lang', b.lang); } catch {} });
 try { if (localStorage.getItem('lang') === 'en') setLang('en'); } catch {}
 
