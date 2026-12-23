@@ -11,13 +11,21 @@ import { fileURLToPath } from 'url';
 const here = path.dirname(fileURLToPath(import.meta.url)), bin = process.argv[2], PORT = 9444, sleep = ms => new Promise(r => setTimeout(r, ms));
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'laufwerk-app-')), cli = path.join(home, 'claude.js');
 const iso = d => new Date(Date.now() + d * 864e5).toLocaleDateString('sv'), DAY = iso(2);
-// fake Claude Code: signed in after `auth login`; as coach it creates, changes and deletes one workout
+const RACE = iso(70), monday = (Date.now() / 864e5 + 3 | 0) % 7, W3 = iso(14 - monday), W3END = iso(20 - monday); // third week of a plan that starts today
+// fake Claude Code: signed in after `auth login`; as coach it creates, changes and deletes one workout, creates and changes a plan;
+// as planner it writes the weeks it was asked for
 fs.writeFileSync(cli, `const fs = require('fs'), flag = __dirname + '/angemeldet', a = process.argv.slice(2).join(' ');
 if (a === 'auth status') { const on = fs.existsSync(flag); console.log(JSON.stringify({ loggedIn: on })); process.exit(on ? 0 : 1); }
 if (a === 'auth login') { console.log('https://example.org/anmelden'); setTimeout(() => { fs.writeFileSync(flag, ''); process.exit(0); }, 2500); return; }
 let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {
   const done = s.lastIndexOf('### Tool-Ergebnis') > s.lastIndexOf('### Athlet'), q = s.slice(s.lastIndexOf('### Athlet'));
-  const call = done ? null : /anlegen/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Lockerer Testlauf', dsl: 'RUN 50min 5:30-5:50', type: 'easy' }]
+  const wk = (index, change) => ({ index, phase: 'build', targetKm: 30, days: [{ dow: 1, type: 'quality', title: 'Schwelle', dsl: 'WU 2km Z2; 3x(8min Z4, 2min Z1); CD 2km Z1' }, { dow: 3, type: 'easy', title: change ? 'Umgebaut' : 'Locker', dsl: 'RUN 9km Z2' }, { dow: 6, type: 'long', title: 'Lang', dsl: 'RUN 14km Z2' }], ...(change ? { strength: [{ dow: 3, title: 'Beine', min: 30, exercises: 'Kniebeugen 3×8; Plank' }] } : {}) });
+  const plan = l => console.log(JSON.stringify({ type: 'result', result: JSON.stringify({ summary: 'Testplan', rpPace: '4:30', weeks: l }) }));
+  if (/Erstelle einen vollständigen/.test(q)) return plan([...q.matchAll(/^W(\\d+): \\d{4}/gm)].map(m => wk(Number(m[1]))));
+  if (/Ändere den bestehenden/.test(q)) return plan(/Gib die Wochen ([\\d, ]+) vollständig/.exec(q)[1].split(', ').map(n => wk(Number(n), true)));
+  const planned = { distance_km: 10, race_date: '${RACE}', target_time: '45:00', name: 'Testrennen' };
+  const call = done ? null : /plan erstellen/.test(q) ? ['create_plan', planned] : /trotzdem/.test(q) ? ['create_plan', { ...planned, confirmed: true }] : /mehr umfang/.test(q) ? ['change_volume', { percent: 15 }]
+    : /umbauen/.test(q) ? ['change_plan', { wish: 'Kraft dazu', from: '${W3}', to: '${W3END}' }] : /anlegen/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Lockerer Testlauf', dsl: 'RUN 50min 5:30-5:50', type: 'easy' }]
     : /ändern/.test(q) ? ['set_workout', { date: '${DAY}', title: 'Schwellenlauf', dsl: 'WU 15min Z2; 20min 4:10-4:20; CD 10min Z1', type: 'quality' }] : /löschen/.test(q) ? ['remove_workout', { date: '${DAY}' }] : null;
   const text = call ? '' : /tabelle/.test(q) ? '## Vergleich\\n\\n| Lauf | Pace |\\n|---|---|\\n| **locker** | 5:30 |\\n\\n1. eins\\n2. <img src=x>' : 'Antwort der KI', all = { text, tool_calls: call ? [{ name: call[0], input: call[1] }] : [] };
   const end = () => console.log(JSON.stringify({ type: 'result', result: text, structured_output: all })), ev = event => console.log(JSON.stringify({ type: 'stream_event', event }));
@@ -42,13 +50,16 @@ const icu = http.createServer(async (req, res) => {
   send({ id: 'i0', name: 'Test Läufer', sportSettings: [] });
 }).listen(0, '127.0.0.1');
 await new Promise(r => icu.on('listening', r));
+// fake GitHub: a newer version whose file does not match its checksum
+const release = http.createServer((req, res) => { if (/datei/.test(req.url)) return res.end('kein Installer'); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ tag_name: 'v99.1.0', assets: ['win-x64.exe', 'win-arm64.exe', 'mac-arm64.dmg', 'mac-x64.dmg'].map(n => ({ name: 'Laufwerk-' + n, size: 14, digest: 'sha256:' + '0'.repeat(64), browser_download_url: `http://${req.headers.host}/datei` })) })); }).listen(0, '127.0.0.1');
+await new Promise(r => release.on('listening', r));
 fs.writeFileSync(path.join(home, 'einstellungen.env'), `CLAUDE_BIN=${cli}\nINTERVALS_BASE_URL=http://127.0.0.1:${icu.address().port}\n`);
 let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : process.env.GITHUB_ACTIONS ? '::error::' : 'FAIL ') + m); if (!c) bad++; };
 
 let running; // closed after a failure too, otherwise it disturbs the next run
 async function open() {
   const args = [...(bin ? [] : [path.join(here, '..')]), `--remote-debugging-port=${PORT}`, `--user-data-dir=${home}`, '--disable-features=CalculateNativeWinOcclusion']; // clicks count even if another window covers this one
-  const p = spawn(bin || createRequire(import.meta.url)('electron'), args, { stdio: 'inherit' }), gone = new Promise(r => p.on('exit', r)); running = p;
+  const p = spawn(bin || createRequire(import.meta.url)('electron'), args, { stdio: 'inherit', env: { ...process.env, LAUFWERK_UPDATE_URL: `http://127.0.0.1:${release.address().port}/` } }), gone = new Promise(r => p.on('exit', r)); running = p;
   let page; for (let i = 0; i < 120 && !page; i++) { await sleep(500); try { page = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(x => x.type === 'page' && x.url.startsWith('http://127.0.0.1')); } catch { /* not yet */ } }
   if (!page) { p.kill(); throw new Error('Fenster öffnet sich nicht\n' + fs.readFileSync(path.join(home, 'laufwerk.log'), 'utf8')); }
   const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise(r => { ws.onopen = r; });
@@ -93,6 +104,28 @@ try {
   await says(a, 'Bitte ändern'); ok(await a.until(`${single}?.days?.length === 1 && ${single}.days[0].title === 'Schwellenlauf'`), 'coach changes it');
   await a.until(`document.querySelector('[data-act=coach-send]')`); await says(a, 'Bitte löschen'); ok(await a.until(`!(${single}?.days || []).length`), 'coach deletes it');
   await a.until(`document.querySelector('[data-act=coach-send]')`); await a.ev(post('/api/quelle/plan', {})); ok(calendar.length === 0, 'and it disappears from Intervals.icu');
+  // a whole plan from the chat: one objection, then it is done
+  const planDoc = `(await (await fetch('/api/doc?path=data/users/local/plan')).json()).data?.plan`, kraftDoc = `(await (await fetch('/api/doc?path=data/users/local/kraft')).json()).data?.items`, ready = `document.querySelector('[data-act=coach-send]')`;
+  await a.until(ready); await a.ev(`window.toolsBefore = document.querySelectorAll('.msg.ai').length`); await says(a, 'Bitte plan erstellen'); await a.until(`${ready} && document.querySelectorAll('.msg.ai').length > toolsBefore`);
+  ok(await a.ev(`return !${planDoc} && !document.querySelector('[data-act=undo-plan]')`), 'ambitious goal: the coach asks first, no plan yet');
+  await says(a, 'trotzdem'); ok(await a.until(`${planDoc}?.weeks?.length >= 10`), 'after the confirmation the whole plan is there'); await a.until(ready);
+  await a.ev(`document.querySelector('[data-tab=plan]').click()`); ok(await a.until(`document.querySelectorAll('.week').length >= 10 && document.querySelector('[data-act=adjust]')`), 'plan tab shows it'); await shot(a, '6-plan');
+  const km = () => a.ev(`return ${planDoc}.weeks.map(w => w.estKm)`), k0 = await km();
+  await says(a, 'Bitte mehr umfang'); await a.until(`${ready} && document.querySelector('[data-act=undo-plan]')`); await sleep(400); const k1 = await km(), f = k1[4] / k0[4];
+  ok(f > 1.1 && f < 1.2 && k1[k1.length - 1] === k0[k0.length - 1], `more volume for the whole plan (${k0[4]} -> ${k1[4]} km), race week stays`);
+  await a.ev(`document.querySelector('[data-act=undo-plan]').click()`); await sleep(600); ok(String(await km()) === String(k0), 'undo brings the old plan back');
+  await says(a, 'Bitte umbauen'); await a.until(`${ready} && document.querySelector('[data-act=undo-plan]')`); await sleep(400);
+  ok(await a.ev(`return ${planDoc}.weeks.filter(w => w.days.some(d => d.title === 'Umgebaut')).map(w => w.start).join() === '${W3}' && ${kraftDoc}.length === 1`), 'one week rebuilt with strength, the others stay'); await shot(a, '6-woche');
+  await a.ev(`document.querySelector('.week:nth-of-type(2) [data-act=week-coach]').click()`); ok(await a.ev(`return /^Ändere Woche 2 \\(\\d/.test(document.querySelector('#c-input').value)`), 'button of a week opens the chat with this week');
+  await a.ev(`document.querySelector('[data-act=adjust]').click()`); await shot(a, '6-anpassen'); await a.ev(`document.querySelector('[data-act=adjust-go]').click()`); ok(await a.ev(`return /ganzen Plans um 10/.test(document.querySelector('#c-input').value)`), 'button of the plan offers wishes'); await a.ev(`document.querySelector('#c-input').value = ''`);
+  // strength by hand: in the calendar, not on the watch
+  await a.ev(`document.querySelector('[data-tab=kalender]').click(); document.querySelector('.card [data-act=kraft]').click(); const set = (i, v) => { const x = document.querySelector(i); x.value = v; x.dispatchEvent(new Event('input', { bubbles: true })); }; set('#kr-title', 'Rumpf'); set('#kr-notes', 'Plank 3×45 s')`); await shot(a, '6-kraft');
+  await a.ev(`document.querySelector('[data-act=save-kraft]').click()`); ok(await a.until(`${kraftDoc}?.length === 2 && /Rumpf/.test(document.querySelector('.cal').innerText)`), 'strength added in the calendar');
+  await a.ev(post('/api/quelle/plan', {})); ok(calendar.length > 0 && calendar.every(e => e.type === 'Run' && !/Rumpf|Beine/.test(e.name)), 'only the runs go to Intervals.icu');
+  await a.ev(`document.querySelector('[data-tab=plan]').click(); document.querySelector('[data-act=new-plan]').click(); document.querySelector('[data-act=new-plan-yes]').click()`); ok(await a.until(`!${planDoc} && document.querySelector('#w-target')`), 'plan discarded, form is back');
+  // the form: the same question for an ambitious goal
+  await a.ev(`const set = (i, v) => { const x = document.querySelector(i); x.value = v; x.dispatchEvent(new Event('input', { bubbles: true })); }; set('#w-target', '38:00'); document.querySelector('[data-act=make-plan-ai]').click()`); ok(await a.until(`document.querySelector('[data-act=hard-yes]') && /ehrgeizig/.test(document.querySelector('.note.warn').innerText)`), 'form names the reasons'); await shot(a, '6-ehrgeizig');
+  await a.ev(`document.querySelector('[data-act=suggest-no]').click(); const x = document.querySelector('#w-target'); x.value = ''; x.dispatchEvent(new Event('input', { bubbles: true }))`);
   // midnight passes while the window is open
   await a.ev(`document.querySelector('[data-tab=heute]').click(); document.activeElement.blur(); const D = Date; window.Date = class extends D { constructor(...x) { super(...(x.length ? x : [D.now() + 864e5])); } }; document.dispatchEvent(new Event('visibilitychange')); window.Date = D`);
   ok(await a.ev(`return !/Lauf von heute/.test(document.querySelector('.wk-hero').innerText)`), 'the next day starts by itself');
@@ -115,6 +148,9 @@ try {
   await a.cdp('Page.reload'); await a.until(`document.querySelector('#start').hidden`); ok(await chat() === '101', 'stays minimized after a restart');
   await press('#coach-fab'); ok(await chat() === '110', 'a click brings it back'); await press('[data-act=coach-big]'); ok(await chat() === '010', 'large'); await shot(a, '9-gross');
   await press('[data-tab=plan]'); ok(await chat() === (await a.ev('return innerWidth < 1100') ? '101' : '110'), 'another page moves it aside, minimized in a narrow window');
+  // updates: the newer version is offered, a damaged file is not installed
+  await a.ev(`document.querySelector('[data-tab=daten]').click()`); ok(await a.until(`/99.1.0/.test(document.querySelector('#update [data-act=upd-install]')?.textContent)`), 'newer version is offered'); await a.ev(`document.querySelector('#update').scrollIntoView({ block: 'center' })`); await shot(a, '7-update');
+  await a.ev(`document.querySelector('[data-act=upd-install]').click()`); ok(await a.until(`/nichts installiert/.test(document.querySelector('#upd-msg').textContent)`), 'damaged file is refused');
   // the AI can be changed later in the settings
   await a.ev(`document.querySelector('[data-tab=daten]').click()`); ok(await a.until(`document.querySelectorAll('#main .ki').length === 3 && document.querySelector('#main .ki[data-style=claude-cli]').ariaPressed === 'true'`), 'settings show the AI');
   await a.ev(`document.querySelector('#main .ki').scrollIntoView({ block: 'center' })`); await shot(a, '7-einstellungen');

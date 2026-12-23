@@ -10,7 +10,7 @@
   });
 
   // state of the documents this page shows: another device may change them meanwhile (see api/doc)
-  var SHARED = /\/(profile|plan|einheiten|checkins|chat)$/, known = {};
+  var SHARED = /\/(profile|plan|einheiten|kraft|checkins|chat)$/, known = {};
   function learn(path, r) { if (SHARED.test(path)) known[path] = r.headers.get('x-stand'); }
   function docRef(path) {
     var url = '/api/doc?path=' + encodeURIComponent(path);
@@ -87,7 +87,7 @@
       if (opts.signal && opts.signal.aborted) return Promise.reject({ code: 'cancelled', message: 'aborted', text: all || undefined });
       return fetch('/api/ai', {
         method: 'POST', signal: opts.signal, headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode: opts.mode || 'general', messages: messages, tools: tools, tier: opts.modelTier || 'default', json: !!opts._json, web: !!opts.web, lastRound: n >= 5, live: !!opts.onText })
+        body: JSON.stringify({ mode: opts.mode || 'general', messages: messages, tools: tools, tier: opts.modelTier || 'default', json: !!opts._json, web: !!opts.web, lastRound: n >= 10, live: !!opts.onText })
       }).then(function (r) {
         return (/ndjson/.test(r.headers.get('content-type')) ? readLive(r, function (t) { opts.onText({ text: (all ? all + '\n\n' : '') + t }); }) : r.json()).then(function (j) {
           if (!r.ok || j.error) throw { code: (j.status || r.status) === 429 ? 'rate_limited' : 'upstream_error', message: j.error || ('HTTP ' + r.status), text: all || undefined };

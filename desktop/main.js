@@ -1,7 +1,8 @@
 // Laufwerk as a desktop app: starts the Laufwerk server in the background and shows it in its own window.
-const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
-const { spawn } = require('child_process');
-const fs = require('fs'), net = require('net'), path = require('path');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
+const { execFile, spawn } = require('child_process');
+const crypto = require('crypto'), fs = require('fs'), net = require('net'), path = require('path');
+const { Readable } = require('stream'), { pipeline } = require('stream/promises');
 
 const SERVER = path.join(app.isPackaged ? process.resourcesPath : __dirname, 'server');
 const HOME = app.getPath('userData');               // macOS: ~/Library/Application Support/Laufwerk
@@ -29,10 +30,67 @@ async function startServer() {
 function stopServer() { const p = server; server = null; url = ''; if (p) p.kill(); }
 function fail(msg) { quitting = true; dialog.showErrorBox('Laufwerk', `${msg}\n\nProtokoll: ${LOG}`); app.quit(); }
 
+// ------------------------------------------------------------ updates
+// Own small updater: electron-updater needs a paid Apple certificate on the Mac. It takes the files that are on the release page anyway.
+const RELEASE = process.env.LAUFWERK_UPDATE_URL || 'https://api.github.com/repos/marcgabschneider/Laufwerk/releases/latest'; // variable: for tests
+const MAC = process.platform === 'darwin';
+let update = null, installing = false;
+
+async function checkUpdate() {
+  const r = await fetch(RELEASE, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+  if (!r || !r.ok) throw new Error('GitHub ist gerade nicht erreichbar.');
+  const j = await r.json(), version = String(j.tag_name || '').replace(/^v/, ''), name = `Laufwerk-${MAC ? 'mac' : 'win'}-${process.arch}.${MAC ? 'dmg' : 'exe'}`;
+  const newer = /^\d+(\.\d+)+$/.test(version) && version.localeCompare(app.getVersion(), 'en', { numeric: true }) > 0;
+  const file = newer && (j.assets || []).find(a => a.name === name);
+  if (!installing) update = file ? { version, name, url: file.browser_download_url, size: file.size, sha256: (/^sha256:([0-9a-f]{64})$/.exec(file.digest || '') || [])[1] } : null;
+  return { current: app.getVersion(), version: update && update.version };
+}
+async function installUpdate(progress) {
+  if (!update || installing) throw new Error('Kein Update bereit.');
+  installing = true;
+  try {
+    const { url: from, name, size, sha256 } = update, dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'laufwerk-update-')), file = path.join(dir, name);
+    const hash = crypto.createHash('sha256'); let got = 0, shown = -1;
+    const r = await fetch(from).catch(() => null); if (!r || !r.ok) throw new Error('Das Update lässt sich nicht laden.');
+    await pipeline(Readable.fromWeb(r.body), async function* (parts) {
+      for await (const p of parts) { hash.update(p); got += p.length; const n = Math.min(100, Math.floor(got / size * 100)); if (n !== shown) progress(shown = n); yield p; }
+    }, fs.createWriteStream(file)).catch(() => { throw new Error('Der Download wurde unterbrochen.'); });
+    if (!sha256 || hash.digest('hex') !== sha256) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error('Die geladene Datei ist nicht in Ordnung, es wurde nichts installiert.'); }
+    if (!app.isPackaged) throw new Error('Aktualisieren geht nur in der installierten App.');
+    if (MAC) await replaceMac(file, dir);
+    else await start(file, ['--updated', '/S', '--force-run']); // the installer waits for the end of the app and opens it again
+    app.quit();
+  } finally { installing = false; }
+}
+const run = (cmd, ...args) => new Promise((res, rej) => execFile(cmd, args, e => e ? rej(e) : res()));
+const start = (cmd, args) => new Promise((res, rej) => { const p = spawn(cmd, args, { detached: true, stdio: 'ignore' }); p.once('error', rej); p.once('spawn', () => { p.unref(); res(); }); });
+/** Copies the new app next to the old one; they change places when the old one has ended. If macOS forbids it, the DMG opens instead */
+async function replaceMac(file, dir) {
+  const old = path.resolve(process.execPath, '../../..'), mnt = path.join(dir, 'dmg');
+  if (/\/AppTranslocation\/|^\/Volumes\//.test(old)) throw new Error('Zieh Laufwerk zuerst in den Ordner „Programme“ und öffne es von dort.');
+  fs.mkdirSync(mnt);
+  await run('hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', mnt, file);
+  const ok = await run('rm', '-rf', old + '.neu').then(() => run('ditto', path.join(mnt, 'Laufwerk.app'), old + '.neu')).then(() => run('codesign', '--verify', '--deep', '--strict', old + '.neu')).then(() => true, () => false);
+  await run('hdiutil', 'detach', mnt).catch(() => {});
+  if (!ok) { shell.openPath(file); throw new Error('Laufwerk darf sich hier nicht selbst ersetzen. Beende es und zieh die neue Version aus dem geöffneten Fenster in „Programme“.'); }
+  await start('/bin/sh', ['-c', `while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+    rm -rf "$2.alt"
+    if mv "$2" "$2.alt" && mv "$2.neu" "$2"; then :; else [ -d "$2" ] || mv "$2.alt" "$2"; open "$3"; fi
+    [ -d "$2" ] && rm -rf "$2.alt" "$2.neu"
+    open "$2"`, 'laufwerk-update', String(process.pid), old, file]);
+}
+// only the page of Laufwerk itself may ask; errors go back as text
+const answer = (name, fn) => ipcMain.handle(name, async e => {
+  if (!url || new URL(e.senderFrame.url).origin !== url) return { error: 'Nicht erlaubt.' };
+  try { return await fn(e) || {}; } catch (x) { return { error: x.message }; }
+});
+answer('update-check', checkUpdate);
+answer('update-install', e => installUpdate(n => { if (!e.sender.isDestroyed()) e.sender.send('update-progress', n); }));
+
 // ------------------------------------------------------------ window and menu
 const outside = u => { if (/^https?:/.test(u)) shell.openExternal(u); };
 function openWindow() {
-  win = new BrowserWindow({ width: 1440, height: 920, minWidth: 380, minHeight: 500, title: 'Laufwerk', backgroundColor: '#F1F3F0',
+  win = new BrowserWindow({ width: 1440, height: 920, minWidth: 380, minHeight: 500, title: 'Laufwerk', backgroundColor: '#F1F3F0', webPreferences: { preload: path.join(__dirname, 'preload.js') },
     icon: app.isPackaged ? undefined : path.join(__dirname, 'build/icon.png') }); // the built app carries its icon itself
   win.on('page-title-updated', e => e.preventDefault());
   win.on('closed', () => { win = null; });

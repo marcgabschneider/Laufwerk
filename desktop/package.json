@@ -20,7 +20,8 @@
   "build": {
     "appId": "de.laufwerk.app",
     "files": [
-      "main.js"
+      "main.js",
+      "preload.js"
     ],
     "afterPack": "./server-kopieren.js",
     "artifactName": "${productName}-${os}-${arch}.${ext}",

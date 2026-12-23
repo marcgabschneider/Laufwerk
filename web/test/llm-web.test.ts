@@ -46,6 +46,15 @@ test('claude-cli: the answer arrives while it is written, without thinking or se
   assert.deepEqual(await out(async () => Response.json({ error: 'x' }, { status: 429 })), [{ error: 'x', status: 429 }]);
 });
 
+test('claude-cli: a long system prompt arrives whole, also on Windows', async () => {
+  const { chat } = await import('../lib/llm');
+  const bin = process.env.CLAUDE_BIN; process.env.CLAUDE_BIN = path.join(dir, 'long.js');
+  fs.writeFileSync(process.env.CLAUDE_BIN, `process.stdin.resume(); process.stdin.on('end', () => { const a = process.argv; console.log(JSON.stringify({ type: 'result', result: String(require('fs').readFileSync(a[a.indexOf('--system-prompt-file') + 1], 'utf8').length) })); });`);
+  env({ LLM_API_STYLE: 'claude-cli', LLM_MODEL: 'sonnet' });
+  const r: any = await chat({ ...req(false), system: 'x'.repeat(60_000) });
+  process.env.CLAUDE_BIN = bin; assert.equal(r.content[0].text, '60000');
+});
+
 test('codex-cli: no commands or files, functions through the answer, readable errors', async () => {
   const { chat } = await import('../lib/llm');
   env({ LLM_API_STYLE: 'codex-cli' });
@@ -146,7 +155,7 @@ test('plan mode: no web search, one call with the built-in knowledge; the coach 
   const ask = (mode: string) => POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ mode, web: true, json: true, messages: [{ role: 'user', content: 'PLANAUFTRAG' }] }) }) as any);
   assert.equal((await (await ask('plan')).json()).content[0].text, '{"weeks":[]}');
   assert.equal(calls.length, 1); assert.equal(calls[0].body.tools, undefined);
-  assert.match(JSON.stringify(calls[0].body.system), /Spitzenumfang nach Zielzeit/);
+  assert.match(JSON.stringify(calls[0].body.system), /### Aufbau der Woche/);
   await ask('coach');
   assert.equal(calls[1].body.tools[0].type, 'web_search_20260318');
 });

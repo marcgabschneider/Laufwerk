@@ -11,7 +11,9 @@ test('planner and coach share the principles, only the planner gets the distance
   const { renderPrompt } = await import('../lib/prompts');
   const planner = renderPrompt('planner', 'KONTEXTDATEN'), coach = renderPrompt('coach', 'KONTEXTDATEN');
   for (const p of [planner, coach]) { assert.match(p, /Mindestens ein Ruhetag pro Woche/); assert.match(p, /KONTEXTDATEN/); assert.doesNotMatch(p, /{{/); }
-  assert.match(planner, /Spitzenumfang nach Zielzeit/); assert.doesNotMatch(coach, /Spitzenumfang nach Zielzeit/);
+  assert.match(planner, /### Aufbau der Woche/); assert.doesNotMatch(coach, /### Aufbau der Woche/);
+  assert.match(planner, /SPITZENUMFANG FÜR DIESE ZIELZEIT/); assert.match(read('../frontend/app.js'), /SPITZENUMFANG FÜR DIESE ZIELZEIT: /); // comes from the engine
+  for (const p of [planner, coach]) assert.match(p, /30–60 g Kohlenhydrate pro Stunde/);
 });
 
 test('planner prompt explains every field of the plan form', () => {
@@ -31,4 +33,9 @@ test('distances: all four complete, examples are valid workouts', () => {
   const dsl = [...md.matchAll(/`((?:RUN|WU)[^`]+)`/g)].map(m => m[1]);
   assert.ok(dsl.length >= 12);
   dsl.forEach(d => assert.equal(E.validateDsl(d), null, d));
+});
+
+test('coach prompt names every tool for changes, and each exists', () => {
+  const md = read('prompts/coach.md'), app = read('../frontend/app.js');
+  for (const t of ['set_workout', 'move_workout', 'remove_workout', 'change_volume', 'change_plan', 'create_plan', 'set_strength', 'remove_strength', 'get_strength']) { assert.ok(md.includes('`' + t + '`'), t); assert.ok(app.includes(`name: '${t}'`), t); }
 });

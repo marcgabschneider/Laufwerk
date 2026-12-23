@@ -135,6 +135,8 @@ test('single sessions without a plan are sent and removed again', async () => {
     S.setDoc('einheiten', { days: [{ date, dow: E.dowMon(date), type: 'easy', title: 'Lockerer Lauf', dsl: 'RUN 40min 5:30-5:50', notes: '' }] });
     calls = []; assert.equal((await I.intervalsUpload()).created, 1);
     assert.deepEqual([calls[0].body[0].start_date_local, calls[0].body[0].name, calls[0].body[0].description], [date + 'T00:00:00', 'LW · Lockerer Lauf', '- 40m 5:30-5:50/km Pace']);
+    S.setDoc('kraft', { items: [{ date, title: 'Kraft', min: 40, notes: 'Kniebeugen 3×8' }] }); calls = [];
+    assert.equal((await I.intervalsUpload()).created, 0); assert.equal(calls.length, 0, 'strength never goes to the watch');
     S.deleteDoc('einheiten'); assert.equal((await I.intervalsUpload()).deleted, 1);
   });
 });

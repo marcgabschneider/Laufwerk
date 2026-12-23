@@ -200,10 +200,9 @@ async function chatClaudeCli(model: string, req: ChatReq): Promise<ChatRes> {
   const tools = req.tools || [];
   // these are functions of the app, not tools of the CLI: a direct call ends in "No such tool available" and the coach gives up
   const system = req.system + (tools.length ? appFunctions(tools, 'nach Schema', ' (StructuredOutput)') : '');
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, ...(req.effort ? ['--effort', req.effort] : []), '--tools', req.web ? 'WebSearch,WebFetch' : '', ...(req.web ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--system-prompt', system,
-    '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands'];
-  if (tools.length) args.push('--json-schema', TOOL_SCHEMA);
-  const { out, err } = await runCli('Claude', toolPath('claude-cli'), () => args, cliInput(req), cliTimeout(req), {}, undefined, req.onText && claudeLive(!!tools.length, req.onText));
+  const args = (dir: string) => ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', model, ...(req.effort ? ['--effort', req.effort] : []), '--tools', req.web ? 'WebSearch,WebFetch' : '', ...(req.web ? ['--allowedTools', 'WebSearch,WebFetch'] : []), '--system-prompt-file', path.join(dir, 'system.md'), // a file: Windows allows 32,767 characters per command line
+    '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', ...(tools.length ? ['--json-schema', TOOL_SCHEMA] : [])];
+  const { out, err } = await runCli('Claude', toolPath('claude-cli'), args, cliInput(req), cliTimeout(req), { 'system.md': system }, undefined, req.onText && claudeLive(!!tools.length, req.onText));
   const j = out.split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }).filter(e => e.type === 'result').pop();
   if (!j) throw new LlmError((err.trim() || out.trim() || 'Keine Antwort von Claude').slice(0, 300));
   if (j.is_error) throw cliError(String(j.result || j.subtype || 'Claude-Fehler'));

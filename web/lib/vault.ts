@@ -112,7 +112,7 @@ const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 // ---------------------------------------------------------------- documents
 const P = {
   profil: () => vaultPath('Profil.md'), leistung: () => vaultPath('Leistung.md'), vorlage: () => vaultPath('Vorlage.md'),
-  plan: () => vaultPath('Plan.md'), planDir: () => vaultPath('Plan'), einheiten: () => vaultPath('Einzelne Einheiten.md'), checkins: () => vaultPath('Check-ins'),
+  plan: () => vaultPath('Plan.md'), planDir: () => vaultPath('Plan'), einheiten: () => vaultPath('Einzelne Einheiten.md'), kraft: () => vaultPath('Krafttraining.md'), checkins: () => vaultPath('Check-ins'),
   coach: () => vaultPath('Coach'), reviews: () => vaultPath('Rückblicke'), training: (y?: string) => y ? vaultPath('Training', y) : vaultPath('Training')
 };
 const weekFile = (w: any) => path.join(P.planDir(), `W${String(w.index).padStart(2, '0')} ${w.start}.md`);
@@ -125,7 +125,10 @@ function profileBody(p: any) {
 export function planBody(plan: any) {
   return `# Plan: ${plan.goal?.name || ''}\n\n${E.distLabel(plan.goal?.distance || 0)} am ${plan.goal?.raceDate || '–'}${plan.goal?.targetTime ? `, Ziel ${E.fmtTime(plan.goal.targetTime)}` : ''} · Renntempo ${plan.rpPace ? E.fmtPace(plan.rpPace) + '/km' : '–'}\n`
     + `${plan.template ? `\nVorlage: [[Vorlage]] (${plan.template.title})\n` : ''}${plan.aiSummary ? `\n${plan.aiSummary}\n` : ''}\n## Wochen\n\n`
-    + (plan.weeks || []).map((w: any) => `- [[${path.basename(weekFile(w), '.md')}]] ${w.phaseLabel || ''}${w.down ? ' (Entlastung)' : ''}`).join('\n') + '\n';
+    + (plan.weeks || []).map((w: any) => `- [[${path.basename(weekFile(w), '.md')}]] ${w.phaseLabel || ''}${w.down ? ' (Entlastung)' : ''}${w.estKm ? ` · ${f1(w.estKm, 0)} km, ${(w.days || []).length} Läufe` : ''}`).join('\n') + '\n';
+}
+function kraftBody(items: any[]) {
+  return '# Krafttraining\n\n## Geplantes Krafttraining\n\n' + items.map(k => `- **${DOW[E.dowMon(k.date)]} ${k.date}** ${k.title}, ${k.min} min${k.notes ? ': ' + String(k.notes).replace(/\s*\n\s*/g, '; ') : ''}`).join('\n') + '\n';
 }
 function weekBody(w: any) {
   return `# Woche ${w.index} · ${w.phaseLabel || ''}\n\n[[Plan]] · Trainingswoche [[${isoWeek(w.start)}]]${w.targetKm ? ` · Ziel ${f1(w.targetKm, 0)} km` : ''}\n\n`
@@ -196,6 +199,7 @@ export function getVaultDoc(name: string): any | null {
     case 'garmin': { const d = data(P.leistung()); return d && Object.keys(d).some(k => k !== 'vo2max_verlauf') ? d : null; } // Leistung.md may exist with generated text only
     case 'vorlage': return data(P.vorlage());
     case 'einheiten': return data(P.einheiten());
+    case 'kraft': return data(P.kraft());
     case 'plan': {
       const d = data(P.plan()); if (!d) return null;
       const weeks = listNotes(P.planDir()).map(f => data(f)).filter(Boolean).sort((a: any, b: any) => a.index - b.index);
@@ -225,6 +229,7 @@ export function setVaultDoc(name: string, doc: any) {
     case 'garmin': writeNote(P.leistung(), withVo2History(doc), readNote(P.leistung()) ? undefined : '# Leistung\n'); return;
     case 'vorlage': if (doc) writeNote(P.vorlage(), doc, vorlageBody(doc)); return;
     case 'einheiten': writeNote(P.einheiten(), doc, '# Einzelne Einheiten\n'); return; // sessions outside of a plan; the text comes from knowledge.ts
+    case 'kraft': writeNote(P.kraft(), doc, kraftBody(doc.items || [])); return; // strength stands next to the runs, see the calendar
     case 'plan': {
       const { weeks = [], ...plan } = doc.plan || {};
       writeNote(P.plan(), plan, planBody({ ...plan, weeks }));
@@ -282,6 +287,7 @@ export function setVaultDoc(name: string, doc: any) {
 export function deleteVaultDoc(name: string) {
   if (name === 'plan') { removeNote(P.plan()); listNotes(P.planDir()).forEach(removeNote); }
   else if (name === 'einheiten') removeNote(P.einheiten());
+  else if (name === 'kraft') removeNote(P.kraft());
   else if (name === 'vorlage') removeNote(P.vorlage());
   else if (name === 'profile') removeNote(P.profil());
   else if (name === 'garmin') removeNote(P.leistung());

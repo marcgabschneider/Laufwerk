@@ -148,8 +148,51 @@ test('no run under the minimum: easy runs get longer, short intervals get warm-u
   assert.equal(E.fillShort('RUN 30min Z2', 8, true, kmOf), 'RUN 8km Z2');
 });
 
-test('volume frame: fast up to the known volume, slower beyond, every 4th week relief', () => {
-  assert.deepEqual(E.volumeFrame({ weekKm: 37, provenKm: 69 }, 6).map(f => [f.km, f.relief]), [[46, false], [58, false], [69, false], [52, true], [79, false], [91, false]]);
+test('training base: not only the last 4 weeks count', () => {
+  const run = (date, km) => ({ sport: 'run', date, distance: km * 1000, duration: km * 300 });
+  const weeks = (from, n, km) => Array.from({ length: n }, (_, i) => run(E.isoDate(E.addDays(from, i * 7)), km));
+  const b = E.trainingBase([...weeks('2026-09-29', 8, 60), ...weeks('2026-11-24', 4, 25)], '2026-12-22');
+  assert.equal(b.provenKm, 60); assert.ok(b.weekKm > 45 && b.weekKm < 50, String(b.weekKm)); // mean of 12 weeks, not 25
+});
+
+test('peak volume follows the target time, other distances by the nearest one', () => {
+  assert.deepEqual(E.peakVolume(42195, 170 * 60), { low: 100, high: 130, days: '6' });
+  assert.deepEqual(E.peakVolume(42195, 175 * 60), { low: 90, high: 120, days: '6' });
+  assert.equal(E.peakVolume(42195, 120 * 60).high, 140); assert.equal(E.peakVolume(5000, 45 * 60).low, 20); // outside the table: its ends
+  const p = E.peakVolume(15000, 60 * 60); assert.ok(p.low > 70 && p.high < 105, JSON.stringify(p));
+});
+
+test('volume frame leads to the peak of the goal, with relief, taper and race week; faster when confirmed', () => {
+  const base = { weekKm: 41, provenKm: 69 }, goal = { distance: 42195, peak: { low: 90, high: 120 } };
+  const f = E.volumeFrame(base, 16, goal), g = E.volumeFrame(base, 16, { ...goal, bold: true }), peak = x => Math.max(...x.map(w => w.km || 0));
+  assert.deepEqual(f.map((w, i) => w.relief ? i : -1).filter(i => i >= 0), [3, 7, 11]);
+  assert.deepEqual(f.slice(-3).map(w => w.race ? 'race' : w.taper ? 'taper' : 'build'), ['taper', 'taper', 'race']);
+  assert.ok(peak(f) >= 90 && peak(f) <= 120 && peak(g) > peak(f), `${peak(f)} ${peak(g)}`);
+  assert.ok(g[1].km > f[1].km);
+  assert.ok(E.volumeFrame({ weekKm: 90, provenKm: 95 }, 8, { distance: 5000, peak: { low: 50, high: 70 } }).filter(w => w.km && !w.relief).every(w => w.km === 90), 'who runs more already keeps it');
+  for (let n = 1; n <= 30; n++) for (const distance of [5000, 21097.5, 42195]) { const x = E.volumeFrame(base, n, { ...goal, distance }); assert.equal(x.length, n); assert.ok(x[n - 1].race && x.slice(0, -1).every(w => w.km > 0), `${n} weeks`); }
+});
+
+test('ambitious goals are recognised with their reasons', () => {
+  const base = { weekKm: 40, provenKm: 45 };
+  const hard = E.goalCheck({ distance: 42195, targetTime: 175 * 60 }, 200 * 60, base, 8);
+  assert.ok(hard.hard && hard.fast && hard.far && hard.reachKm < 90);
+  assert.equal(E.goalCheck({ distance: 42195, targetTime: 232 * 60 }, 235 * 60, base, 16).hard, false);
+  assert.equal(E.goalCheck({ distance: 10000, targetTime: 45 * 60 }, null, null, 10).hard, false); // nothing known
+});
+
+test('week to its target: easy and long runs change, sessions with pace stay', () => {
+  const kmOf = dsl => E.estimateWorkout(dsl, null, 242).distanceM / 1000;
+  const mk = () => [['easy', 'RUN 10km Z2'], ['quality', 'WU 3km Z2; 5x(1000m Z5, 2min Z1); CD 2km Z1'], ['easy', 'RUN 12km Z2; 6x(20s Z6, 1min Z1)'], ['long', 'RUN 25km Z2']].map(([type, dsl]) => ({ type, dsl }));
+  const sum = d => d.reduce((s, x) => s + kmOf(x.dsl), 0);
+  for (const p of [1.1, 0.85]) {
+    const d = mk(), want = sum(d) * p, got = E.fitWeek(d, want, kmOf, 8);
+    assert.ok(Math.abs(got - want) <= 0.6 && Math.abs(got - sum(d)) < 0.1, `${want} ${got}`);
+    assert.equal(d[1].dsl, mk()[1].dsl); assert.match(d[2].dsl, /; 6x\(20s Z6, 1min Z1\)$/); d.forEach(x => assert.equal(E.validateDsl(x.dsl), null));
+  }
+  const far = mk(); assert.ok(E.fitWeek(far, 200, kmOf, 8) < 100, 'what does not fit is not forced');
+  const race = [['easy', 'RUN 16km Z2'], ['easy', 'RUN 17km Z2'], ['race', 'WU 2km Z2; 15km 3:55; CD 2km Z1']].map(([type, dsl]) => ({ type, dsl })); assert.ok(Math.abs(E.fitWeek(race, 57, kmOf, 8) - 57) <= 0.6, 'a week with a smaller race and no long run');
+  const time = [{ type: 'easy', dsl: 'RUN 60min Z2' }, { type: 'long', dsl: 'RUN 20km Z2' }]; E.fitWeek(time, 32, kmOf, 8); time.forEach(x => assert.equal(E.validateDsl(x.dsl), null));
 });
 
 test('short session with warm-up: the warm-up gets longer', () => {

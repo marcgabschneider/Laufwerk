@@ -52,6 +52,13 @@ test('plan: weeks as notes with links, removed weeks deleted, delete removes all
   assert.deepEqual(fs.readdirSync(S.vaultPath('Plan')), []);
 }));
 
+test('strength sessions: own note next to the runs, known to the coach', inUser('kr', () => {
+  const items = [{ date: '2026-12-08', title: 'Beine und Rumpf', min: 40, notes: 'Kniebeugen 3×8\nPlank 3×45 s' }];
+  S.setDoc('kraft', { items }); assert.deepEqual(S.getDoc('kraft'), { items });
+  assert.match(read('Krafttraining.md'), /## Geplantes Krafttraining[\s\S]*Di 2026-12-08\*\* Beine und Rumpf, 40 min: Kniebeugen 3×8; Plank/);
+  S.deleteDoc('kraft'); assert.equal(S.getDoc('kraft'), null);
+}));
+
 test('checkins and chat: round trip with multi-line answers', inUser('c', () => {
   const items = [{ date: '2026-12-05', sleep: 2, pain: false, note: 'gut' }, { date: '2026-12-06', sleep: 4, pain: true, note: 'Wade' }];
   S.setDoc('checkins', { items });

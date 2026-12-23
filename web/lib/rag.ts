@@ -85,13 +85,13 @@ async function embedScores(chunks: Chunk[], query: string): Promise<number[] | n
 }
 
 const PINNED: Record<string, string[]> = {
-  coach: ['Leistung.md › Leistungswerte', 'Leistung.md › Trainingszonen', 'Belastung.md › Check-in', 'Belastung.md › Kennzahlen', 'Belastung.md › Trainings der letzten 7 Tage', 'Belastung.md › Letzte 4 Wochen', 'Plan.md › Ziel', 'Plan.md › Nächste 14 Tage', 'Plan.md › Soll/Ist', 'Einzelne Einheiten.md › Nächste 14 Tage', 'Einzelne Einheiten.md › Soll/Ist', 'Vorlage.md › Stand', 'Vorlage.md › Vorlagenwochen ab jetzt'],
+  coach: ['Leistung.md › Leistungswerte', 'Leistung.md › Trainingszonen', 'Belastung.md › Check-in', 'Belastung.md › Kennzahlen', 'Belastung.md › Trainings der letzten 7 Tage', 'Belastung.md › Letzte 4 Wochen', 'Plan.md › Ziel', 'Plan.md › Nächste 14 Tage', 'Plan.md › Wochen', 'Plan.md › Soll/Ist', 'Einzelne Einheiten.md › Nächste 14 Tage', 'Einzelne Einheiten.md › Soll/Ist', 'Krafttraining.md › Geplantes', 'Vorlage.md › Stand', 'Vorlage.md › Vorlagenwochen ab jetzt'],
   plan: ['Leistung.md › Leistungswerte', 'Leistung.md › Trainingszonen', 'Leistung.md › Wettkampfprognosen', 'Belastung.md › Check-in', 'Belastung.md › Kennzahlen', 'Belastung.md › Trainings der letzten 7 Tage', 'Belastung.md › Letzte 4 Wochen', 'Historie.md › Status', 'Historie.md › Wettkämpfe', 'Historie.md › Wochenumfang']
 };
 
 export async function retrieve(query: string, mode: 'coach' | 'plan' | 'general', opts: { k?: number; budget?: number } = {}) {
   const chunks = loadChunks();
-  const k = opts.k ?? 6, budget = opts.budget ?? 14000;
+  const k = opts.k ?? 6, budget = opts.budget ?? 18000;
   const pinnedKeys = PINNED[mode] || PINNED.coach;
   const lastReview = mode === 'coach' ? chunks.map(c => c.file).filter(f => f.startsWith('Rückblicke/')).sort().pop() : undefined; // its focus points for this week
   const isPinned = (c: Chunk) => c.file === lastReview || pinnedKeys.some(p => { const [f, h] = p.split(' › '); return c.file === f && c.heading.split(' › ')[1]?.startsWith(h); });

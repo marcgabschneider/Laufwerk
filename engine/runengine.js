@@ -1112,35 +1112,91 @@
   const AV_RANK = { much: 3, little: 1, none: 0 }; // not set = 2 (flexible)
   const avRank = (av, dow) => { const v = av && av[dow]; return v in AV_RANK ? AV_RANK[v] : 2; };
 
-  /** Growth per week up to the volume the athlete has already tolerated (back) and beyond it (up), relief week after
-   *  three building weeks, longest run vs the last 30 days, share of the longest run, shortest run in km, and how much of
-   *  a session must remain: below that a session is dropped instead. Practice values, tune here. */
-  const RAMP = { back: 1.25, up: 1.15, relief: 0.75, reliefAfter: 3, session: 1.1, longShare: 0.35, minRun: 8, keep: 0.65 };
+  /** Growth per week up to the volume the athlete has already tolerated (back) and beyond it (up), both faster for a
+   *  confirmed ambitious goal (bold), relief week after three building weeks, shortest run in km. Practice values, tune here. */
+  const RAMP = { back: 1.25, up: 1.15, bold: { back: 1.4, up: 1.25 }, relief: 0.75, reliefAfter: 3, minRun: 8 };
 
-  /** Where the athlete starts: mean of the last 4 full weeks, best 4-week mean of the last 26 weeks, runs of the last 30 days. null = no runs known */
+  /** Peak volume by race distance: [target time in min, km per week from, to, run days].
+   *  From published plans (laufszene.de) and training literature, partly own estimates */
+  const PEAK = {
+    5000: [[18, 50, 70, '5–6'], [20, 35, 50, '4–5'], [25, 25, 35, '3–4'], [30, 20, 30, '3']],
+    10000: [[36, 80, 90, '6'], [40, 65, 75, '5–6'], [46, 50, 60, '4–5'], [50, 30, 45, '3–4'], [60, 25, 35, '3']],
+    21097.5: [[75, 100, 130, '6'], [80, 90, 100, '6'], [85, 80, 95, '6'], [90, 75, 90, '5'], [100, 50, 70, '5'], [105, 50, 60, '4'], [120, 35, 50, '3–4']],
+    42195: [[160, 120, 140, '6'], [170, 100, 130, '6'], [180, 80, 110, '6'], [195, 75, 95, '5'], [210, 70, 90, '5'], [225, 60, 80, '4–5'], [240, 50, 70, '4'], [270, 45, 60, '4']]
+  };
+  /** Volume in the weeks before the race week, as a share of the peak */
+  const TAPER = { 42195: [0.78, 0.6], 21097.5: [0.6] };
+  const nearestRace = distance => Object.keys(PEAK).map(Number).sort((a, b) => Math.abs(Math.log(a / distance)) - Math.abs(Math.log(b / distance)))[0];
+
+  /** Peak volume the target time needs, between two rows interpolated; other distances by the equal time on the nearest one */
+  function peakVolume(distance, targetSec) {
+    const ref = nearestRace(distance), rows = PEAK[ref];
+    const min = clamp(targetSec / 60 * Math.pow(ref / distance, 1.06), rows[0][0], rows[rows.length - 1][0]);
+    const i = Math.max(1, rows.findIndex(r => min <= r[0])), a = rows[i - 1], b = rows[i], f = (min - a[0]) / (b[0] - a[0]);
+    return { low: Math.round(a[1] + f * (b[1] - a[1])), high: Math.round(a[2] + f * (b[2] - a[2])), days: (f < 0.5 ? a : b)[3] };
+  }
+
+  /** Where the athlete starts: the best of the last 4 weeks, the last 12 weeks and 60 % of the best 4 weeks in half a year. null = no runs known */
   function trainingBase(activities, today) {
     const full = weeklySeries(activities, today, 27).slice(0, -1); // without the current, unfinished week
     const avg4 = full.map((_, i) => i < 3 ? 0 : mean(full.slice(i - 3, i + 1).map(w => w.km)));
-    const provenKm = Math.max(...avg4);
+    const provenKm = Math.max(...avg4), last4 = avg4[avg4.length - 1];
     if (!(provenKm > 0)) return null;
     const from = isoDate(addDays(today, -30));
     const runs = activities.filter(a => a.sport === 'run' && a.date >= from && a.date <= isoDate(today)).map(a => ({ date: a.date, km: a.distance / 1000 }));
-    // after a break of more than 4 weeks: start at half of the old level
-    const weekKm = Math.max(avg4[avg4.length - 1], provenKm / 2);
+    // hardly any running for 4 weeks: start at half of the old level
+    const weekKm = last4 < provenKm / 4 ? provenKm / 2 : Math.max(last4, mean(full.slice(-12).map(w => w.km)), 0.6 * provenKm);
     return { weekKm, provenKm, minKm: Math.min(RAMP.minRun, Math.round(weekKm / 2) / 2), runs, // shortest run: 8 km, less for low volumes
       longestKm: runs.length ? Math.max(...runs.map(r => r.km)) : Math.max(...full.map(w => w.longest)) / 2 };
   }
 
-  const growKm = (base, c) => c * RAMP.back <= base.provenKm ? c * RAMP.back : Math.max(Math.min(c * RAMP.back, base.provenKm), c * RAMP.up);
+  const growKm = (base, c, r) => c * r.back <= base.provenKm ? c * r.back : Math.max(Math.min(c * r.back, base.provenKm), c * r.up);
 
-  /** Upper limit in km for each of n weeks from the athlete's base; every 4th week is a relief week */
-  function volumeFrame(base, n) {
+  /** Target volume in km for each of n weeks: from the athlete's base up to the peak of the goal and held there, every
+   *  4th week relief, then taper and race week. goal = { distance, peak: { low, high }, bold } */
+  function volumeFrame(base, n, goal) {
+    const { distance, peak, bold } = goal, taper = (TAPER[nearestRace(distance)] || []).slice(-Math.max(1, Math.floor((n - 1) / 3)));
+    const build = Math.max(0, n - 1 - taper.length);
     let cap = base.weekKm;
     return Array.from({ length: n }, (_, i) => {
-      if (i % (RAMP.reliefAfter + 1) === RAMP.reliefAfter) return { km: Math.round(cap * RAMP.relief), relief: true };
-      cap = growKm(base, cap);
-      return { km: Math.round(cap), relief: false };
+      if (i === n - 1) return { km: null, race: true };
+      if (i >= build) return { km: Math.round(cap * taper[i - build]), taper: true };
+      if (i % (RAMP.reliefAfter + 1) === RAMP.reliefAfter && i < build - 1) return { km: Math.round(cap * RAMP.relief), relief: true };
+      if (cap < peak.low) cap = Math.min(peak.low, growKm(base, cap, bold ? RAMP.bold : RAMP));
+      else if (cap < peak.high) cap = Math.min(peak.high, cap * 1.05);
+      return { km: Math.round(cap) };
     });
+  }
+
+  /** Is the target time ambitious? gap = how much faster than the prediction, reachKm = peak with the normal increase */
+  function goalCheck(goal, predicted, base, n) {
+    const peak = peakVolume(goal.distance, goal.targetTime);
+    const reachKm = base ? Math.max(...volumeFrame(base, n, { distance: goal.distance, peak }).map(f => f.km || 0)) : null;
+    const gap = predicted ? 1 - goal.targetTime / predicted : 0;
+    // shortcut: a rule of thumb for the possible progress (2 % + 0.25 % per week), tune when plans show otherwise
+    const fast = gap > 0.02 + 0.0025 * n, far = reachKm != null && reachKm < peak.low * 0.9;
+    return { peak, reachKm, gap, fast, far, hard: fast || far };
+  }
+
+  const EASY_START = /^((?:RUN\s+)?)(\S+)(\s+Z[12])$/i;
+  /** Brings a week to its km: easy and long runs get longer or shorter in proportion, half a km at a time; sessions with
+   *  pace stay. An easy run stays under 75 % of the longest (or grows by 15 %, for weeks without a long run), a long run under 35 km. Changes the days, returns the km reached */
+  function fitWeek(days, targetKm, kmOf, minKm) {
+    const runs = days.map(d => { const segs = splitTop(d.dsl, ';'), km = kmOf(d.dsl); return { d, segs, km, was: km, long: d.type === 'long', first: EASY_START.test(segs[0] || '') ? kmOf(segs[0]) : 0 }; });
+    const free = runs.filter(r => r.first && ['easy', 'recovery', 'long'].includes(r.d.type));
+    let left = targetKm - runs.reduce((s, r) => s + r.km, 0);
+    const step = left > 0 ? 0.5 : -0.5, longest = () => Math.max(...runs.map(r => r.km));
+    const can = r => step > 0 ? r.d.type !== 'recovery' && r.km + step <= (r.long ? Math.max(r.was, Math.min(35, r.was * 1.3)) : Math.max(r.was * 1.15, 0.75 * longest()))
+      : r.km + step >= minKm && r.first + r.km - r.was + step >= 1;
+    while (Math.abs(left) >= 0.5) {
+      const r = free.filter(can).sort((a, b) => (a.km / a.was - b.km / b.was) * step)[0]; if (!r) break;
+      r.km += step; left -= step;
+    }
+    free.filter(r => r.km !== r.was).forEach(r => {
+      r.segs[0] = r.segs[0].replace(EASY_START, (_, label, dur, zone) => `${label}${Math.round((r.first + r.km - r.was) * 2) / 2}km${zone}`);
+      r.d.dsl = r.segs.join('; ');
+    });
+    return round(days.reduce((s, d) => s + kmOf(d.dsl), 0), 1);
   }
 
   /** No run under minKm: an easy run or an easy first part gets longer, a bare interval session gets warm-up and cool-down */
@@ -1232,7 +1288,7 @@
     annotatePlan, planDayByDate,
     fitCrc, encodeFitWorkout, encodeZwo, encodeIcs, zip, crc32, exportBundle, safeName,
     parseCSV, importCsv, decodeFitActivity, importGpx, mergeActivities, ACT_FIELDS, packAct, unpackAct, bestEffortsFromActivities, pbCandidates, sportOf,
-    readiness, templateWeekMap, trainingBase, volumeFrame, fillShort, ensureRestDay
+    readiness, templateWeekMap, trainingBase, volumeFrame, peakVolume, goalCheck, fitWeek, fillShort, ensureRestDay
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.RunEngine = api;

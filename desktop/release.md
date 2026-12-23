@@ -16,13 +16,12 @@
 
 Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfassungen davon an die gewählte KI.
 
-**Das ist drin:**
+**Neu in dieser Version:**
 
-- Einrichtung in drei Schritten beim ersten Start, mit ChatGPT, Claude oder Gemini
-- Der Coach legt einzelne Workouts an, ändert und löscht sie, auch ohne Trainingsplan
-- Chatfenster groß machen oder auf das Logo der KI minimieren
-- Antworten des Coaches schön formatiert, mit Claude schon beim Schreiben zu lesen
-- Nach dem Lauf zeigt die Startseite deine Werte und die Strecke, mit einem Klick besprichst du ihn mit dem Coach
-- Läufe aus Intervals.icu laden beim Öffnen von selbst und zuverlässiger
+- Pläne richten sich nach deiner Zielzeit und dem Umfang, den sie braucht. Ist das Ziel sehr ehrgeizig, sagt Laufwerk das einmal und plant es dann so
+- Der Coach erstellt ganze Pläne im Chat und ändert Wochen oder den ganzen Plan, zum Beispiel „erhöhe den Umfang um 10 %“
+- „Mit Coach anpassen“ im Plan, für den ganzen Plan und für jede Woche
+- Krafttraining im Plan und im Kalender (nicht auf der Uhr)
+- Updates in der App: *Einstellungen → Version*
 
-Wer schon Laufwerk hat (auch 0.2.0), installiert diese Version einfach darüber. Die Daten bleiben erhalten.
+Wer schon Laufwerk hat, installiert diese Version ein letztes Mal von Hand darüber. Ab dann geht es mit einem Klick in den Einstellungen. Die Daten bleiben erhalten.

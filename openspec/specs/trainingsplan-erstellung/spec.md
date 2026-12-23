@@ -14,14 +14,6 @@ Die KI MUST den Plan selbst schreiben, aus den im Projekt liegenden Trainingspri
 - **WHEN** der Plan erstellt wird
 - **THEN** orientiert sich der Spitzenumfang an 100–130 km pro Woche, ohne dass eine Internetsuche stattfindet
 
-### Requirement: Umfang vom aktuellen Stand aus steigern
-Das System MUST je Woche eine Obergrenze aus dem bisherigen Training berechnen und der KI vorgeben. Einheiten MUST NOT kürzer als die berechnete Mindestlänge sein (8 km, bei kleinem Umfang weniger), außer ein Wunsch verlangt es.
-
-#### Scenario: Wenig Umfang zuletzt
-- **GIVEN** der Nutzer lief zuletzt 37 km pro Woche und früher 69 km
-- **WHEN** der Plan erstellt wird
-- **THEN** beginnt der Rahmen bei etwa 46 km und steigt mit Entlastungswochen an
-
 ### Requirement: Ruhetag
 Jede Woche des Plans MUST mindestens einen Tag ohne Lauf haben, außer der Nutzer hat 7 Lauftage gewählt.
 
@@ -78,3 +70,61 @@ Gibt der Nutzer keine Zielzeit an, MUST die KI vor der Planerstellung eine reali
 #### Scenario: Vorschlag abgelehnt
 - **WHEN** der Nutzer den Vorschlag ablehnt
 - **THEN** erstellt das System noch keinen Plan, und der Nutzer gibt eine eigene Zielzeit ein
+
+### Requirement: Umfang nach Zielzeit und Spitzenwoche
+Das System MUST aus Distanz und Zielzeit den nötigen Spitzenumfang bestimmen und der KI für jede Woche einen Zielumfang vorgeben, der darauf hinführt. Der aktuelle Stand MUST nur Einstieg und Steigerung bestimmen und MUST NOT allein von den letzten vier Wochen abhängen.
+
+#### Scenario: Zuletzt wenig gelaufen, hohes Ziel
+- **GIVEN** der Nutzer lief zuletzt 37 km pro Woche, früher 69 km, und will in 16 Wochen einen Marathon in 2:55 laufen
+- **WHEN** der Plan erstellt wird
+- **THEN** führt der Rahmen bis auf mindestens 90 km pro Woche, mit Entlastungswochen und Taper
+
+### Requirement: Wochenziel und Mindestlänge einhalten
+Bleibt eine Woche deutlich unter dem Wochenziel, das die KI nennt, MUST das System lockere und lange Läufe verlängern. Einheiten MUST NOT kürzer als die berechnete Mindestlänge sein (8 km, bei kleinem Umfang weniger), außer ein Wunsch verlangt es.
+
+#### Scenario: Woche zu kurz geraten
+- **WHEN** die KI für eine Woche 80 km ankündigt und nur 70 km schreibt
+- **THEN** werden lockere Läufe länger, bis die Woche etwa 80 km hat; harte Einheiten bleiben unverändert
+
+### Requirement: Ehrgeizige Ziele nach Bestätigung umsetzen
+Ist die Zielzeit gemessen an Prognose, Wochen und nötigem Umfang sehr ehrgeizig, MUST das System vor der Planung einmal darauf hinweisen und die Gründe in Zahlen nennen. Bestätigt der Nutzer, MUST der Plan anspruchsvoll auf genau diese Zielzeit ausgerichtet sein und MUST NOT abgeschwächt werden.
+
+#### Scenario: Ziel bestätigt
+- **GIVEN** die Prognose ist 3:20 und das Ziel 2:55 in 12 Wochen
+- **WHEN** der Nutzer den Plan erstellen lässt
+- **THEN** erscheint ein Hinweis mit Prognose, Abstand und nötigem Umfang
+- **WHEN** er „Ja, anspruchsvoll planen“ wählt
+- **THEN** entsteht der Plan für 2:55 mit schnellerer Steigerung
+
+#### Scenario: Realistisches Ziel
+- **WHEN** das Ziel zur Prognose und zum Umfang passt
+- **THEN** wird ohne Rückfrage geplant
+
+### Requirement: Verpflegung
+Der Planer MUST bei Läufen ab etwa 90 Minuten und bei Rennen ab Halbmarathon in der Notiz empfehlen, was und wie viel der Nutzer zu sich nimmt. Der Coach MUST dieselben Richtwerte verwenden.
+
+#### Scenario: Langer Lauf
+- **WHEN** ein Plan einen langen Lauf von 28 km enthält
+- **THEN** nennt seine Notiz Kohlenhydrate pro Stunde und Trinken
+
+### Requirement: Krafttraining im Plan
+Das Formular MUST anbieten, wie oft pro Woche Krafttraining geplant wird; Voreinstellung ist keines. Wählt der Nutzer eine Zahl, MUST die KI Krafteinheiten passend zu harten und langen Läufen legen und in der Rennwoche weglassen.
+
+#### Scenario: Zweimal pro Woche
+- **GIVEN** „Krafttraining pro Woche“ steht auf 2
+- **WHEN** der Plan erstellt wird
+- **THEN** enthalten die normalen Wochen je zwei Krafteinheiten mit Dauer und Übungen
+
+### Requirement: Plan aus dem Chat erstellen
+Der Coach MUST einen vollständigen Trainingsplan erstellen können, nach denselben Regeln wie das Formular. Fehlen Distanz oder Renndatum, MUST er danach fragen.
+
+#### Scenario: Plan im Chat
+- **WHEN** der Nutzer schreibt „Erstell mir einen Plan für einen Halbmarathon am 18. April in 1:28“
+- **THEN** steht danach der vollständige Plan im Plan-Tab
+
+#### Scenario: Ehrgeiziges Ziel im Chat
+- **GIVEN** das Ziel ist sehr ehrgeizig
+- **WHEN** der Coach den Plan erstellen will
+- **THEN** nennt er einmal die Gründe und fragt nach
+- **WHEN** der Nutzer bestätigt
+- **THEN** wird der Plan anspruchsvoll für diese Zielzeit erstellt

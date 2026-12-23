@@ -1,19 +1,8 @@
 ## Distanzen
 
-Richtwerte aus veröffentlichten Plänen (laufszene.de) und Trainingsliteratur; mit * eigene Schätzung. Zwischen den Zielzeiten interpolieren. Bei anderen Distanzen gilt die nächstliegende Renndauer.
+Richtwerte aus veröffentlichten Plänen (laufszene.de) und Trainingsliteratur. Bei anderen Distanzen gilt die nächstliegende Renndauer.
 
-### Spitzenumfang nach Zielzeit (km pro Woche, Lauftage)
-
-| 5 km | 10 km | Halbmarathon | Marathon |
-|---|---|---|---|
-| 18 min: 50–70 (5–6)* | 36 min: 80–90 (6) | 1:15: 100–130 (6) | 2:40: 120–140 (6) |
-| 20 min: 35–50 (4–5)* | 40 min: 65–75 (5–6)* | 1:20: 90–100 (6) | 2:50: 100–130 (6) |
-| 25 min: 25–35 (3–4)* | 46 min: 50–60 (4–5) | 1:25: 80–95 (6) | 3:00: 80–110 (6) |
-| 30 min: 20–30 (3)* | 50 min: 30–45 (3–4)* | 1:30: 75–90 (5) | 3:15: 75–95 (5) |
-| | 60 min: 25–35 (3)* | 1:40: 50–70 (5) | 3:30: 70–90 (5) |
-| | | 1:45: 50–60 (4) | 3:45: 60–80 (4–5) |
-| | | 2:00: 35–50 (3–4)* | 4:00: 50–70 (4) |
-| | | | 4:30: 45–60 (4)* |
+Der Spitzenumfang zur Zielzeit steht im Auftrag (SPITZENUMFANG FÜR DIESE ZIELZEIT).
 
 ### Aufbau der Woche
 
@@ -57,5 +46,5 @@ Richtwerte aus veröffentlichten Plänen (laufszene.de) und Trainingsliteratur; 
 - VO₂max: nur zum Erhalt, höchstens alle 2–3 Wochen.
 - Renntempo: `WU 3km Z2; 2x(5km RP, 1km Z2); CD 2km Z1` → 2 × 8 km → 14 km am Stück.
 - Langer Lauf: bis 30–35 km, höchstens etwa 3 Stunden; mehrere ab 30 km. Mit Tempo: `RUN 18km Z2; RUN 10km RP` → 18–20 km RP.
-- Verpflegung in 4–6 langen Läufen üben, 60–90 g Kohlenhydrate pro Stunde.
+- Verpflegung in 4–6 langen Läufen üben (Prinzip 9), 60–90 g Kohlenhydrate pro Stunde.
 - Taper: Umfang 3 Wochen vorher −20 bis −25 %, 2 Wochen vorher −40 %, Rennwoche −60 %. Letzter Lauf ab 30 km etwa 3 Wochen vorher, letzte harte Einheit 7–10 Tage vorher (10 km RP), 2–3 Tage vorher 4 km RP.
