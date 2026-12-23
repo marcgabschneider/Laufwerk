@@ -32,6 +32,7 @@ function fail(msg) { quitting = true; dialog.showErrorBox('Laufwerk', `${say(msg
 
 // ------------------------------------------------------------ updates
 // Own small updater: electron-updater needs a paid Apple certificate on the Mac. It takes the files that are on the release page anyway.
+// There is only one release, always replaced; the last line of its text names the version (see .github/workflows).
 const RELEASE = process.env.LAUFWERK_UPDATE_URL || 'https://api.github.com/repos/marcgabschneider/Laufwerk/releases/latest'; // variable: for tests
 const MAC = process.platform === 'darwin';
 let update = null, installing = false;
@@ -39,8 +40,8 @@ let update = null, installing = false;
 async function checkUpdate() {
   const r = await fetch(RELEASE, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) }).catch(() => null);
   if (!r || !r.ok) throw new Error('GitHub ist gerade nicht erreichbar.');
-  const j = await r.json(), version = String(j.tag_name || '').replace(/^v/, ''), name = `Laufwerk-${MAC ? 'mac' : 'win'}-${process.arch}.${MAC ? 'dmg' : 'exe'}`;
-  const newer = /^\d+(\.\d+)+$/.test(version) && version.localeCompare(app.getVersion(), 'en', { numeric: true }) > 0;
+  const j = await r.json(), version = (/\bVersion (\d+(?:\.\d+)+)\s*$/.exec(j.body || '') || [])[1] || '', name = `Laufwerk-${MAC ? 'mac' : 'win'}-${process.arch}.${MAC ? 'dmg' : 'exe'}`;
+  const newer = version && version.localeCompare(app.getVersion(), 'en', { numeric: true }) > 0;
   const file = newer && (j.assets || []).find(a => a.name === name);
   if (!installing) update = file ? { version, name, url: file.browser_download_url, size: file.size, sha256: (/^sha256:([0-9a-f]{64})$/.exec(file.digest || '') || [])[1] } : null;
   return { current: app.getVersion(), version: update && update.version };

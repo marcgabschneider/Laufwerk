@@ -1,13 +1,17 @@
 # Baut Mac- und Windows-App, öffnet sie zur Probe und stellt sie unter „Releases“ zum Herunterladen bereit.
-# Dasselbe Release neu bauen: git tag -f v0.1.0 && git push -f origin v0.1.0
-# Neue Version (nur eine höhere Nummer wird in der App als Update angeboten): "version" in desktop/package.json erhöhen, committen, dann: git tag v0.2.0 && git push origin v0.2.0
+# Es gibt nur ein Release, „aktuell“, und es wird ersetzt: git tag -f aktuell && git push -f origin aktuell
+# Die Versionsnummer für die Updates in der App zählt mit jedem Lauf hoch (1.0.<Lauf>). Datei nicht umbenennen, sonst beginnt sie von vorn.
 name: Apps
 on:
   workflow_dispatch: # nur bauen und prüfen, ohne Veröffentlichung
   push:
-    tags: ['v*']
+    tags: [aktuell]
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: write # Release anlegen
+  actions: read # Beginn des Laufs
 defaults:
   run:
     shell: bash
@@ -39,7 +43,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
         working-directory: desktop
       - name: App bauen
-        run: npm run ${{ matrix.build }}
+        run: npm version --no-git-tag-version 1.0.${{ github.run_number }} && npm run ${{ matrix.build }}
         working-directory: desktop
       - name: App aus dem DMG öffnen und prüfen
         if: runner.os == 'macOS'
@@ -65,10 +69,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
         run: |
-          # beide Jobs versuchen das Anlegen, der zweite findet das Release schon vor
-          gh release create "$TAG" --latest=false --title "Laufwerk $TAG" --notes-file desktop/release.md || gh release view "$TAG" > /dev/null
-          gh release upload "$TAG" ${{ matrix.files }} --clobber
-          # erst mit allen drei Dateien zeigen die Download-Links der Website auf diese Version
-          if [ "$(gh release view "$TAG" --json assets --jq '.assets | length')" -ge 3 ]; then gh release edit "$TAG" --latest; fi
+          # der erste Job legt es beim allerersten Mal an, die anderen finden es schon vor
+          gh release create aktuell --latest=false --title Laufwerk --notes-file desktop/release.md || gh release view aktuell > /dev/null
+          gh release upload aktuell ${{ matrix.files }} --clobber
+          # erst wenn alle drei Dateien aus diesem Lauf sind, nennt das Release die neue Version und ist das einzige
+          start=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          new=$(gh release view aktuell --json assets --jq "[.assets[] | select(.createdAt >= \"$start\")] | length")
+          if [ "$new" -ge 3 ]; then
+            { cat desktop/release.md; printf '\nStand %s · Version 1.0.%s\n' "$(date +%d.%m.%Y)" "$GITHUB_RUN_NUMBER"; } > notes.md
+            gh release edit aktuell --latest --title Laufwerk --notes-file notes.md
+            gh release list --json tagName --jq '.[].tagName | select(. != "aktuell")' | while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
+          fi

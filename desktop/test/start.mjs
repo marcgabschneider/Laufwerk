@@ -55,7 +55,7 @@ const tiles = [], PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcS
 const map = http.createServer((req, res) => { tiles.push(req.url); res.writeHead(200, { 'content-type': 'image/png' }); res.end(PNG); }).listen(0, '127.0.0.1');
 await new Promise(r => map.on('listening', r));
 // fake GitHub: a newer version whose file does not match its checksum
-const release = http.createServer((req, res) => { if (/datei/.test(req.url)) return res.end('kein Installer'); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ tag_name: 'v99.1.0', assets: ['win-x64.exe', 'win-arm64.exe', 'mac-arm64.dmg', 'mac-x64.dmg'].map(n => ({ name: 'Laufwerk-' + n, size: 14, digest: 'sha256:' + '0'.repeat(64), browser_download_url: `http://${req.headers.host}/datei` })) })); }).listen(0, '127.0.0.1');
+const release = http.createServer((req, res) => { if (/datei/.test(req.url)) return res.end('kein Installer'); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ body: 'Text\n\nStand 1.1.2099 · Version 99.1.0', assets: ['win-x64.exe', 'win-arm64.exe', 'mac-arm64.dmg', 'mac-x64.dmg'].map(n => ({ name: 'Laufwerk-' + n, size: 14, digest: 'sha256:' + '0'.repeat(64), browser_download_url: `http://${req.headers.host}/datei` })) })); }).listen(0, '127.0.0.1');
 await new Promise(r => release.on('listening', r));
 fs.writeFileSync(path.join(home, 'einstellungen.env'), `CLAUDE_BIN=${cli}\nINTERVALS_BASE_URL=http://127.0.0.1:${icu.address().port}\nLAUFWERK_KARTE_URL=${process.env.KARTE || `http://127.0.0.1:${map.address().port}/{z}/{x}/{y}`}\n`);
 let bad = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : process.env.GITHUB_ACTIONS ? '::error::' : 'FAIL ') + m); if (!c) bad++; };

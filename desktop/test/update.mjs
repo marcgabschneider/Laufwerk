@@ -10,7 +10,7 @@ const data = fs.readFileSync(pkg), asar = MAC ? path.join(bin, '../../Resources/
 const github = http.createServer((req, res) => {
   if (req.url === '/datei') return res.end(data);
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify({ tag_name: 'v99.0.0', assets: [{ name: `Laufwerk-${MAC ? 'mac' : 'win'}-${process.arch}.${MAC ? 'dmg' : 'exe'}`, size: data.length, digest: 'sha256:' + crypto.createHash('sha256').update(data).digest('hex'), browser_download_url: `http://${req.headers.host}/datei` }] }));
+  res.end(JSON.stringify({ body: 'Text\n\nStand 1.1.2099 · Version 99.0.0\n', assets: [{ name: `Laufwerk-${MAC ? 'mac' : 'win'}-${process.arch}.${MAC ? 'dmg' : 'exe'}`, size: data.length, digest: 'sha256:' + crypto.createHash('sha256').update(data).digest('hex'), browser_download_url: `http://${req.headers.host}/datei` }] }));
 }).listen(0, '127.0.0.1');
 await new Promise(r => github.on('listening', r));
 const state = () => { try { const s = fs.statSync(asar); return `${s.ino} ${s.ctimeMs}`; } catch { return ''; } };

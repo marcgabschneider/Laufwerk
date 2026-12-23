@@ -16,9 +16,9 @@
 
 Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfassungen davon an die gewählte KI. Die Karte hinter deiner Strecke kommt von OpenStreetMap, das dabei die ungefähre Gegend sieht.
 
-**Neu in dieser Version:**
+**Zuletzt dazugekommen:**
 
-- Pläne richten sich nach deiner Zielzeit und dem Umfang, den sie braucht. Ist das Ziel sehr ehrgeizig, sagt Laufwerk das einmal und plant es dann so
+- Pläne richten sich nach deiner Zielzeit: 16 Wochen vom Rennen zurück mit dem Umfang, den sie braucht. Ist das Ziel sehr ehrgeizig, sagt Laufwerk das einmal und plant es dann so
 - Typische Einheiten für 5 km, 10 km, Halbmarathon und Marathon, aus denen jeder Plan aufgebaut ist
 - Der Coach erstellt ganze Pläne im Chat und ändert Wochen oder den ganzen Plan, zum Beispiel „erhöhe den Umfang um 10 %“
 - „Mit Coach anpassen“ im Plan, für den ganzen Plan und für jede Woche
@@ -30,4 +30,4 @@ Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfas
 - Laufwerk auf Deutsch und Englisch, nach der Sprache deines Systems oder unter *Einstellungen → Sprache*
 - Updates in der App: *Einstellungen → Version*
 
-Wer schon Laufwerk hat, installiert diese Version ein letztes Mal von Hand darüber. Ab dann geht es mit einem Klick in den Einstellungen. Die Daten bleiben erhalten.
+Wer Laufwerk schon hatte, bevor es unter *Einstellungen* den Abschnitt *Version* gab, installiert ein letztes Mal von Hand darüber. Ab dann geht es mit einem Klick. Die Daten bleiben erhalten.

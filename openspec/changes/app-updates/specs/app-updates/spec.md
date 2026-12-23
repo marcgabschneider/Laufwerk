@@ -5,12 +5,12 @@ Bringt die Desktop-App auf den neuesten Stand, ohne Website und Installation von
 ## ADDED Requirements
 
 ### Requirement: Nach Updates suchen
-Die Desktop-App MUST beim Start und auf Knopfdruck in den Einstellungen prüfen, ob ein Release mit höherer Versionsnummer für dieses System bereitsteht, und die eigene Version anzeigen.
+Die Desktop-App MUST beim Start und auf Knopfdruck in den Einstellungen prüfen, ob das Release auf GitHub eine höhere Versionsnummer für dieses System hat, und die eigene Version anzeigen. Zum Herunterladen MUST es immer nur die neueste Version geben.
 
 #### Scenario: Neue Version vorhanden
-- **GIVEN** installiert ist 0.2.0 und auf GitHub liegt 0.3.0
+- **GIVEN** installiert ist 1.0.7 und auf GitHub liegt 1.0.8
 - **WHEN** Laufwerk startet
-- **THEN** meldet es die neue Version, und die Einstellungen zeigen „Auf 0.3.0 aktualisieren“
+- **THEN** meldet es die neue Version, und die Einstellungen zeigen „Auf 1.0.8 aktualisieren“
 
 #### Scenario: Kein Netz
 - **WHEN** GitHub nicht erreichbar ist
@@ -20,7 +20,7 @@ Die Desktop-App MUST beim Start und auf Knopfdruck in den Einstellungen prüfen,
 Auf Knopfdruck MUST die App die Datei laden, ihre Prüfsumme mit der von GitHub vergleichen, sie installieren und neu starten. Nutzerdaten MUST erhalten bleiben. Schlägt ein Schritt fehl, MUST die bisherige Version weiter funktionieren. Ohne Klick MUST NOT installiert werden.
 
 #### Scenario: Aktualisieren
-- **WHEN** der Nutzer auf „Auf 0.3.0 aktualisieren“ klickt
+- **WHEN** der Nutzer auf „Auf 1.0.8 aktualisieren“ klickt
 - **THEN** sieht er den Fortschritt, und danach startet Laufwerk in der neuen Version mit seinen Daten
 
 #### Scenario: Beschädigte Datei

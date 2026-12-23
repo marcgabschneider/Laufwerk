@@ -18,4 +18,4 @@ Windows: NSIS-Installer ohne Zertifikat. Mac: DMG, nur ad hoc signiert. Beide li
 ## Risks / Trade-offs
 
 - macOS kann das Ersetzen einer App verbieten („App-Verwaltung“) → alte App bleibt, DMG öffnet sich.
-- Die Versionsnummer muss mit jedem Release steigen. Ein neu gebautes Release mit gleicher Nummer wird nicht als Update erkannt.
+- **Nur ein Release** (`aktuell`), das jeder Bau ersetzt. Die Nummer `1.0.<Lauf>` vergibt der Workflow; sie steht in der letzten Zeile des Release-Texts und erst dann, wenn alle drei Dateien neu sind. Ältere Versionen gibt es nicht zum Herunterladen.
