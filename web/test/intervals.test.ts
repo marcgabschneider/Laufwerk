@@ -158,7 +158,7 @@ test('pace targets reach the watch: threshold pace filled in once, workouts sent
     calls = []; await I.intervalsUpload();
     const lt2 = 1000 / E.computeState([], S.getDoc('profile').profile, new Date()).zones.anchors.lt2Pace;
     assert.match(calls[1].url, /\/sport-settings\/7\?recalcHrZones=false$/); assert.ok(own && Math.abs(own - lt2) < 0.02, `${own} ${lt2}`);
-    assert.deepEqual(calls.map(c => c.method), ['GET', 'PUT', 'POST'], 'nothing sent before, nothing to delete');
+    assert.deepEqual(calls.map(c => c.method), ['GET', 'PUT', 'GET', 'POST'], 'nothing sent before, nothing to delete');
     assert.equal((await I.fetchMetrics({ athleteId: '0', key: KEY_A })).ltSpeed, undefined, 'the own value does not come back as a measured one');
     calls = []; await I.intervalsUpload(); assert.equal(calls.length, 0);
     const today = E.isoDate(new Date()), doc = S.getDoc('einheiten').days; S.setDoc('einheiten', { days: [{ ...doc[0], date: today }] }); await I.intervalsUpload(); S.setDoc('einheiten', { days: [] });
@@ -168,7 +168,7 @@ test('pace targets reach the watch: threshold pace filled in once, workouts sent
     // an installation that has sent workouts before; the athlete has a threshold pace of their own
     const st = S.readJson<any>('sync/intervals.json'); delete st.pace; S.writeJson('sync/intervals.json', st); own = 4.1667;
     calls = []; assert.equal((await I.intervalsUpload()).created, 1);
-    assert.deepEqual([calls.map(c => c.method), own, calls[1].body.length], [['GET', 'PUT', 'POST'], 4.1667, 1]); assert.match(calls[1].url, /bulk-delete/);
+    assert.deepEqual([calls.map(c => c.method), own, calls[1].body.length], [['GET', 'PUT', 'GET', 'POST'], 4.1667, 1]); assert.match(calls[1].url, /bulk-delete/);
     assert.equal((await I.fetchMetrics({ athleteId: '0', key: KEY_A })).ltSpeed, 4.1667);
   });
 });
@@ -179,7 +179,7 @@ test('single sessions without a plan are sent and removed again', async () => {
     await I.intervalsConnect('0', KEY_A); const date = E.isoDate(E.addDays(new Date(), 1));
     S.setDoc('einheiten', { days: [{ date, dow: E.dowMon(date), type: 'easy', title: 'Lockerer Lauf', dsl: 'RUN 40min 5:30-5:50', notes: '' }] });
     calls = []; assert.equal((await I.intervalsUpload()).created, 1);
-    assert.deepEqual([calls[0].body[0].start_date_local, calls[0].body[0].name, calls[0].body[0].description], [date + 'T00:00:00', 'LW · Lockerer Lauf', '- 40m 5:30-5:50/km Pace']);
+    assert.deepEqual([calls[1].body[0].start_date_local, calls[1].body[0].name, calls[1].body[0].description], [date + 'T00:00:00', 'LW · Lockerer Lauf', '- 40m 5:30-5:50/km Pace']);
     S.setDoc('kraft', { items: [{ date, title: 'Kraft', min: 40, notes: 'Kniebeugen 3×8' }] }); calls = [];
     assert.equal((await I.intervalsUpload()).created, 0); assert.equal(calls.length, 0, 'strength never goes to the watch');
     S.deleteDoc('einheiten'); assert.equal((await I.intervalsUpload()).deleted, 1);
@@ -215,6 +215,29 @@ test('plan: text syntax, upsert by external id, removed days deleted, foreign wo
     assert.deepEqual(del.body, [{ external_id: 'lw-anna-' + day(2) }], 'only Laufwerk ids are deleted');
     assert.equal((await I.intervalsUpload()).created, 0, 'nothing changed: nothing sent');
   });
+});
+
+test('two Laufwerks, one calendar: the last one to send wins, no day twice', async () => {
+  const day = (n: number) => E.isoDate(E.addDays(new Date(), n));
+  let cal: any[] = [{ category: 'WORKOUT', name: 'Eigenes', start_date_local: day(1) + 'T00:00:00' }, { category: 'WORKOUT', external_id: 'lw-alt-' + day(-1), start_date_local: day(-1) + 'T00:00:00' }];
+  handler = c => {
+    if (c.url.includes('bulk-delete')) { const ids = c.body.map((x: any) => x.external_id), n = cal.length; cal = cal.filter(e => !ids.includes(e.external_id)); return { json: { eventsDeleted: n - cal.length } }; }
+    if (c.method === 'POST') { cal = [...cal.filter(e => !c.body.some((b: any) => b.external_id === e.external_id)), ...c.body]; return { json: c.body }; }
+    return { json: c.url.includes('/events?') ? cal : athlete };
+  };
+  const send = (who: string, title: string, days: number[]) => S.runAs(who, async () => {
+    if (!I.intervalsConnected()) await I.intervalsConnect('0', KEY_A);
+    S.setDoc('einheiten', { days: days.map(n => ({ date: day(n), type: 'easy', title: n === 1 ? title : 'Locker', dsl: 'RUN 40min 5:30', notes: '' })) });
+    return I.intervalsUpload();
+  });
+  const mine = () => cal.filter(e => e.external_id && e.start_date_local >= day(0)).map(e => e.external_id).sort();
+  await send('pc', 'A', [1, 2, 3]);
+  assert.equal((await send('server', 'B', [1, 2])).deleted, 3);
+  assert.deepEqual(mine(), [1, 2].map(n => 'lw-server-' + day(n)));
+  assert.equal((await send('pc', 'A', [1, 2, 3])).created, 0, 'unchanged plan: does not take over'); assert.equal(mine().length, 2);
+  assert.equal((await send('pc', 'C', [1, 2, 3])).created, 3, 'one day changed: the days removed meanwhile come back too');
+  assert.deepEqual(mine(), [1, 2, 3].map(n => 'lw-pc-' + day(n)));
+  assert.equal(cal.length, 5, 'own workouts of the athlete and past days stay');
 });
 
 test('calendar for the coach: Laufwerk entries marked, delete by id, input checked', async () => {

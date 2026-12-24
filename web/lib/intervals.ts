@@ -370,7 +370,23 @@ function planDaysAhead() {
 }
 
 /** Days already sent that may still be deleted. Not today's after the run: Intervals.icu has linked the workout with it (see workoutLaps) */
-const sentAhead = (today: string) => { const ran = loadActivities().some(a => a.date === today && a.sport === 'run'); return Object.keys(state().uploaded || {}).filter(d => ran ? d > today : d >= today); };
+const removable = (today: string) => { const ran = loadActivities().some(a => a.date === today && a.sport === 'run'); return (d: string) => ran ? d > today : d >= today; };
+const sentAhead = (today: string) => Object.keys(state().uploaded || {}).filter(removable(today));
+
+/** Whoever sends last wins: workouts another Laufwerk (PC app, server) has put into the same calendar are removed, else every day is there twice.
+ *  Returns how many were removed */
+async function takeOver(c: Cred, today: string, until: string) {
+  const list = await icu(c, 'GET', `/athlete/{id}/events?oldest=${today}&newest=${until}`);
+  const may = removable(today), dayOf = (e: any) => String(e.start_date_local || '').slice(0, 10);
+  const ours = (Array.isArray(list) ? list : []).filter((e: any) => e.category === 'WORKOUT' && /^lw-.+-\d{4}-\d{2}-\d{2}$/.test(String(e.external_id || '')));
+  const other = ours.filter((e: any) => !e.external_id.startsWith(`lw-${sender()}-`) && may(dayOf(e)));
+  if (!other.length) return 0;
+  await icu(c, 'PUT', '/athlete/{id}/events/bulk-delete', other.map((e: any) => ({ external_id: e.external_id })));
+  // the other one may have removed ours before: what is missing is sent again
+  const there = new Set(ours.map((e: any) => e.external_id)), s = state();
+  saveState({ ...s, uploaded: Object.fromEntries(Object.entries(s.uploaded || {}).filter(([d]) => !may(d) || there.has(externalId(d)))) });
+  return other.length;
+}
 
 /** Was ein Senden anlegen, ersetzen oder entfernen würde, ohne Intervals.icu anzufassen */
 export function intervalsUploadPreview(lang: Lang = 'de') {
@@ -408,9 +424,11 @@ export async function intervalsUpload(lang: Lang = 'de') {
   }
   if (paceError) p.errors.push({ date: p.today, error: paceError });
   if (!p._create.length && !p._remove.length) return { created: 0, deleted: 0, unchanged: p.unchanged, errors: p.errors };
+  let deleted = 0;
+  if (p._create.length && (deleted = await takeOver(c, p.today, p.until))) { const errors = p.errors; p = intervalsUploadPreview(lang); p.errors = errors; }
   const s = state(); const up = { ...(s.uploaded || {}) };
   const errors = [...p.errors];
-  let created = 0, deleted = 0;
+  let created = 0;
   if (p._create.length) {
     const events = p._create.map((w: any) => ({ category: 'WORKOUT', type: 'Run', start_date_local: `${w.date}T00:00:00`, name: w.name, description: w.description, external_id: externalId(w.date) }));
     const res = await icu(c, 'POST', '/athlete/{id}/events/bulk?upsert=true&upsertOnUid=false&updatePlanApplied=false', events, 60_000);
@@ -421,7 +439,7 @@ export async function intervalsUpload(lang: Lang = 'de') {
   if (p._remove.length) {
     const r = await icu(c, 'PUT', '/athlete/{id}/events/bulk-delete', p._remove.map((x: any) => ({ external_id: externalId(x.date) })));
     for (const x of p._remove) delete up[x.date];
-    deleted = Number(r?.eventsDeleted ?? p._remove.length);
+    deleted += Number(r?.eventsDeleted ?? p._remove.length);
   }
   const today = E.isoDate(new Date());
   for (const d of Object.keys(up)) if (d < today) delete up[d];

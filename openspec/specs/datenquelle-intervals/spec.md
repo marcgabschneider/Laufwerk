@@ -59,7 +59,7 @@ Der Nutzer MUST in jeder Kurve einer Aktivität mit Maus, Finger oder Pfeiltaste
 - **THEN** nutzt Laufwerk seine Schätzung und beschriftet sie nicht als Messwert der Quelle
 
 ### Requirement: Plan als Workouts schreiben
-Das System MUST die geplanten Einheiten der nächsten Tage als Workouts (Kategorie WORKOUT, Typ Run) in den Intervals.icu-Kalender schreiben. Jede Einheit MUST eine stabile `external_id` tragen, damit eine Änderung die Einheit ersetzt statt zu duplizieren. Pace-Ziele MUST in der Intervals.icu-Textsyntax (zum Beispiel `5:00/km Pace`) stehen, Wiederholungen als Block. Einheiten, die aus dem Plan verschwinden, MUST gelöscht werden; nur Einheiten mit Laufwerk-`external_id` dürfen gelöscht werden.
+Das System MUST die geplanten Einheiten der nächsten Tage als Workouts (Kategorie WORKOUT, Typ Run) in den Intervals.icu-Kalender schreiben. Jede Einheit MUST eine stabile `external_id` tragen, damit eine Änderung die Einheit ersetzt statt zu duplizieren. Pace-Ziele MUST in der Intervals.icu-Textsyntax (zum Beispiel `5:00/km Pace`) stehen, Wiederholungen als Block. Einheiten, die aus dem Plan verschwinden, MUST gelöscht werden; nur Einheiten mit Laufwerk-`external_id` dürfen gelöscht werden. Senden mehrere Laufwerk-Installationen in denselben Kalender, MUST der Plan der zuletzt sendenden gelten: Hat sie etwas Neues zu senden, MUST sie die noch nicht gelaufenen Workouts der anderen im selben Zeitraum entfernen.
 
 #### Scenario: Neuer Plan
 - **GIVEN** ein Plan mit Einheiten in den nächsten 14 Tagen
@@ -69,6 +69,11 @@ Das System MUST die geplanten Einheiten der nächsten Tage als Workouts (Kategor
 #### Scenario: Plan geändert
 - **WHEN** eine Einheit verschoben oder geändert wird und erneut synchronisiert wird
 - **THEN** ist das alte Workout ersetzt und es entsteht kein zweites
+
+#### Scenario: PC und Server senden in denselben Kalender
+- **GIVEN** Laufwerk auf dem PC hat seinen Plan gesendet
+- **WHEN** derselbe Athlet aus seinem Konto auf dem Server einen neuen Plan sendet
+- **THEN** steht jeder Tag nur einmal im Kalender, mit der Einheit vom Server
 
 #### Scenario: Fremde Workouts
 - **GIVEN** der Kalender enthält vom Nutzer selbst angelegte Workouts
