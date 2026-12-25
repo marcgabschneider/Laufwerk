@@ -240,22 +240,25 @@ tr:last-child td{border-bottom:0}
 .ev.done.missed{border-left-color:var(--bad);background:var(--bad-soft)}
 .cal-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.8rem;color:var(--ink-2)}
 .cal-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.cal-d .evs{display:grid;gap:4px;min-width:0}
+.slim,.hold-hint{display:none}
+.lifted{opacity:.35}
+.held{position:fixed;left:0;top:0;z-index:50;pointer-events:none;border-radius:8px;background:var(--surface);box-shadow:0 8px 24px rgb(0 0 0/.3)}
 @media (max-width:760px){
-  .cal-h{display:none}
-  .cal-g{grid-template-columns:1fr}
-  .cal-d{min-height:0;grid-template-columns:64px 1fr;border-right:0;align-items:start}
-  .cal-d.out,.cal-d.empty{display:none}
-  .cal-d .evs{display:grid;gap:4px;min-width:0}
+  /* the whole month as on the desktop, from edge to edge */
+  .cal{margin-inline:-14px;border-inline:0;border-radius:0}
+  .cal-h span{padding:6px 0;text-align:center}
+  .cal-d{min-height:76px;padding:3px 1px}.cal-d .n{padding-left:3px}
+  .cal .ev,.held.ev{padding:3px 1px 3px 3px;font-size:.63rem;line-height:1.2;border-left-width:3px}
+  .ev b{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;-webkit-hyphens:auto;hyphens:auto;overflow-wrap:anywhere}
+  .ev .mono{font-size:.62rem;letter-spacing:-.04em}
+  .wide{display:none}.slim{display:inline}
 }
-@media (min-width:761px){.cal-d .evs{display:grid;gap:4px;min-width:0}}
-.cal-d .wd{display:none}
-@media (max-width:760px){.cal-d .wd{display:inline;color:var(--muted);font-weight:500;margin-left:4px}}
 @media (max-width:760px){
   .days{grid-template-columns:1fr}
   .day{border-right:0;border-bottom:1px solid var(--line);min-height:0;grid-template-columns:44px 1fr auto;align-items:center;gap:8px}
   .day:last-child{border-bottom:0}
   .day .bar{grid-column:1/-1;display:none}
-  .day.rest{display:none}
 }
 
 /* drawer */
@@ -392,14 +395,16 @@ label.f{grid-template-columns:minmax(0,1fr)}
   /* iPhones give date fields a width of their own */
   input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-width:0;max-width:100%}
   input::-webkit-date-and-time-value{text-align:left}
-  .drag-hint{display:none}
+  .drag-hint{display:none}.hold-hint{display:inline}
+  [draggable]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 }
 @media (max-width:760px){
   main{padding:14px 14px 120px}.top-in{padding:8px 16px}.top .brand{padding:5px 0}
   .btn,.coach .btn,select,input[type=text],input[type=password],input[type=number],input[type=date],input[type=time],.day,.ev{min-height:44px}
-  .ev{align-content:center;padding:4px 8px}.coach-i{width:44px}
+  .ev{align-content:center}.coach-i{width:44px}
   .seg button{padding:10px 14px}.av-row .seg button{padding:11px 12px;font-size:.88rem}.chip{padding:9px 14px}details summary{padding:10px 0}
   .metrics>.metric:last-child:nth-child(odd){grid-column:1/-1}
+  .metrics.cal-m{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics.cal-m>.metric:last-child{grid-column:auto}
   .phasebar div{color:transparent;text-overflow:clip;padding:0;height:12px}
   textarea{min-height:104px}.composer textarea{resize:none;min-width:0}
   .week-h{row-gap:0;padding-bottom:4px}.week-h>.mono{flex:1 1 45%;margin-left:0!important}.week-h .btn{padding-inline:10px}

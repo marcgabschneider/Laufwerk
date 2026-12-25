@@ -52,3 +52,15 @@ Auf schmalen Bildschirmen MUST jedes Feld und jeder Knopf in die Breite passen, 
 - **GIVEN** am Handy ist im Plan eine Einheit geöffnet
 - **WHEN** der Nutzer zurück tippt oder wischt
 - **THEN** schließt sich die Einheit und der Plan steht an derselben Stelle
+
+### Requirement: Kalender und Plan am Handy
+Auf schmalen Bildschirmen MUST der Kalender den ganzen Monat mit sieben Spalten zeigen und der Plan jeden Tag der Woche, auch Tage ohne Einheit. Der Nutzer MUST eine Einheit in beiden Ansichten verschieben können, indem er sie gedrückt hält und auf einen anderen Tag zieht. Kurzes Wischen MUST weiter nur scrollen, Tippen MUST die Einheit öffnen. Es MUST gelten, was auch für das Ziehen mit der Maus gilt: Auf einem Tag mit Einheit tauschen beide, vergangene und gelaufene Tage und das Rennen bleiben stehen.
+
+#### Scenario: Auf einen Ruhetag ziehen
+- **GIVEN** der Plan ist am Handy im Kalender oder unter Plan geöffnet
+- **WHEN** der Nutzer eine Einheit gedrückt hält und auf einem Ruhetag loslässt
+- **THEN** steht die Einheit an diesem Tag und der alte Tag ist frei
+
+#### Scenario: Ziel liegt außerhalb des Bildschirms
+- **WHEN** der Nutzer eine gehaltene Einheit an den oberen oder unteren Rand zieht
+- **THEN** läuft die Seite mit, bis er auf einem Tag loslässt

@@ -550,21 +550,21 @@ function viewKalender() {
     const missed = day && date < TODAY && !runs.length;
     const evs = [];
     const free = canMove(date);
-    if (day) evs.push(`<button class="ev t-${day.type}" ${free ? 'draggable="true" ' : ''}data-act="open-day" data-date="${date}" title="${esc(day.title)}"><b>${esc(day.title)}</b><span class="mono">≈ ${fmtNum(day.estKm, 1)} km${missed ? ' · <span style="color:var(--bad)">nicht erledigt</span>' : ''}</span></button>`);
+    if (day) evs.push(`<button class="ev t-${day.type}" ${free ? 'draggable="true" ' : ''}data-act="open-day" data-date="${date}" title="${esc(day.title)}"><b>${esc(day.title)}</b><span class="mono"><span class="wide">≈ </span>${fmtNum(day.estKm, 1)} km${missed ? '<span class="wide"> · <span style="color:var(--bad)">nicht erledigt</span></span><span class="slim" role="img" aria-label="nicht erledigt" style="color:var(--bad)"> ✗</span>' : ''}</span></button>`);
     const kr = kraftOn(date);
     if (kr) evs.push(`<button class="ev t-kraft" data-act="kraft" data-date="${date}" title="${esc(kr.title)}"><b>${esc(kr.title)}</b><span class="mono">${kr.min} min</span></button>`);
-    acts.forEach(a => evs.push(`<button class="ev done" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}" title="Details: ${esc(a.name || SPORT_DE[a.sport] || a.sport)}"><b>✓ ${esc(a.name || SPORT_DE[a.sport] || a.sport)}</b><span class="mono">${a.distance ? fmtNum(a.distance / 1000, 1) + ' km · ' : ''}${E.fmtTime(a.duration)}${a.sport === 'run' && a.distance ? ' · ' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km' : ''}</span></button>`));
-    cells.push(`<div class="cal-d ${inMonth ? '' : 'out'} ${date === TODAY ? 'today-d' : ''} ${evs.length ? '' : 'empty'}"${free ? ` data-drop="${date}"` : ''}><span class="n">${d.getDate()}.<span class="wd">${E.DOW_DE[(d.getDay() + 6) % 7]}</span></span><div class="evs">${evs.join('')}</div></div>`);
+    acts.forEach(a => evs.push(`<button class="ev done" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}" title="Details: ${esc(a.name || SPORT_DE[a.sport] || a.sport)}"><b>✓ ${esc(a.name || SPORT_DE[a.sport] || a.sport)}</b><span class="mono">${a.distance ? fmtNum(a.distance / 1000, 1) + ' km' : E.fmtTime(a.duration)}${a.distance ? `<span class="wide"> · ${E.fmtTime(a.duration)}${a.sport === 'run' ? ' · ' + E.fmtPace(a.duration / (a.distance / 1000)) + '/km' : ''}</span>` : ''}</span></button>`));
+    cells.push(`<div class="cal-d ${inMonth ? '' : 'out'} ${date === TODAY ? 'today-d' : ''} ${evs.length ? '' : 'empty'}"${free ? ` data-drop="${date}"` : ''}><span class="n">${d.getDate()}.</span><div class="evs">${evs.join('')}</div></div>`);
   }
   const title = first.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
   return `<section class="card"><div class="card-h"><div class="stack" style="gap:2px"><span class="eyebrow">Kalender</span><h2>${esc(title)}</h2></div>
       <div class="row"><button class="btn" data-act="kraft">+ Krafttraining</button><button class="btn" data-act="cal-prev" aria-label="Vorheriger Monat">←</button><button class="btn" data-act="cal-today">Heute</button><button class="btn" data-act="cal-next" aria-label="Nächster Monat">→</button></div></div>
-    <div class="metrics">
+    <div class="metrics cal-m">
       <div class="metric"><span class="eyebrow">Gelaufen</span><span class="v">${fmtNum(kmDone)}<small>km</small></span></div>
       <div class="metric"><span class="eyebrow">Geplant</span><span class="v">${kmPlan ? fmtNum(kmPlan) : '–'}<small>${kmPlan ? 'km' : ''}</small></span></div>
       <div class="metric"><span class="eyebrow">Aktivitäten</span><span class="v">${nDone}</span></div>
     </div></section>
-    <div class="cal-legend"><span><i style="background:var(--z1)"></i>locker</span><span><i style="background:var(--z2)"></i>lang</span><span><i style="background:var(--z4)"></i>Qualität</span><span><i style="background:var(--accent)"></i>Wettkampf</span><span><i style="background:var(--ink-2)"></i>Kraft</span><span><i style="background:var(--good)"></i>erledigt</span>${plannedDays().length ? '<span class="muted drag-hint">Einheiten mit der Maus verschieben</span>' : ''}</div>
+    <div class="cal-legend"><span><i style="background:var(--z1)"></i>locker</span><span><i style="background:var(--z2)"></i>lang</span><span><i style="background:var(--z4)"></i>Qualität</span><span><i style="background:var(--accent)"></i>Wettkampf</span><span><i style="background:var(--ink-2)"></i>Kraft</span><span><i style="background:var(--good)"></i>erledigt</span>${plannedDays().length ? '<span class="muted drag-hint">Einheiten mit der Maus verschieben</span><span class="muted hold-hint">Zum Verschieben Einheit gedrückt halten</span>' : ''}</div>
     <div class="cal"><div class="cal-h">${E.DOW_DE.map(x => `<span>${x}</span>`).join('')}</div><div class="cal-g">${cells.join('')}</div></div>
     ${S.plan ? '' : '<p class="small muted">Kein Trainingsplan. <button class="btn ghost small" data-act="coach-workout">Einzelne Einheit mit dem Coach anlegen</button><button class="btn ghost small" data-act="goto" data-tab="plan">Plan erstellen</button></p>'}`;
 }
@@ -1982,7 +1982,6 @@ document.addEventListener('click', e => {
   }
 });
 
-// shortcut: native drag and drop is made for the mouse; on phones use "Verschieben auf" in the session, pointer events if touch is needed
 let DRAG = null;
 const dropCell = e => DRAG && e.target.closest ? e.target.closest('[data-drop]') : null;
 const clearDrop = () => $$('.drop-on').forEach(x => x.classList.remove('drop-on'));
@@ -1999,6 +1998,44 @@ document.addEventListener('drop', e => {
   e.preventDefault(); const from = DRAG; DRAG = null; dropWorkout(from, c.dataset.drop);
 });
 document.addEventListener('dragend', () => { DRAG = null; clearDrop(); });
+// By finger: hold a session until it lifts off, then drag it; a quick swipe still scrolls. Near the edges the page moves along.
+let HOLD = null; // { el, from, x, y, timer, ghost, moved }
+function holdEnd() {
+  const h = HOLD; if (!h) return; HOLD = null;
+  clearTimeout(h.timer); h.el.draggable = true; h.el.classList.remove('lifted'); if (h.ghost) h.ghost.remove(); clearDrop();
+}
+const holdCell = h => { const el = document.elementFromPoint(h.x, h.y); return el && el.closest('[data-drop]'); };
+function holdLift() {
+  const h = HOLD, w = Math.min(h.el.offsetWidth, 260); pull = null;
+  h.ghost = h.el.cloneNode(true); h.ghost.classList.add('held'); h.ghost.style.width = w + 'px'; document.body.append(h.ghost);
+  h.el.classList.add('lifted'); if (navigator.vibrate) navigator.vibrate(15);
+  const step = () => {
+    if (HOLD !== h) return;
+    if (!h.el.isConnected) return holdEnd(); // the page was redrawn meanwhile
+    if (h.moved) window.scrollBy(0, h.y < 120 ? -7 : h.y > window.innerHeight - 120 ? 7 : 0);
+    h.ghost.style.transform = `translate(${Math.max(4, Math.min(h.x - w / 2, window.innerWidth - w - 4))}px,${h.y - h.ghost.offsetHeight - 16}px)`;
+    const c = holdCell(h); clearDrop(); if (c && c.dataset.drop !== h.from) c.classList.add('drop-on');
+    requestAnimationFrame(step);
+  };
+  step();
+}
+$('#main').addEventListener('touchstart', e => {
+  holdEnd(); const el = e.target.closest('[draggable=true][data-date]'); if (!el || e.touches.length > 1) return;
+  el.draggable = false; // the phone's own dragging would take over
+  HOLD = { el, from: el.dataset.date, x: e.touches[0].clientX, y: e.touches[0].clientY, timer: setTimeout(holdLift, 350) };
+}, { passive: true });
+$('#main').addEventListener('touchmove', e => {
+  const h = HOLD, t = e.touches[0]; if (!h) return;
+  if (!h.ghost) { if (Math.hypot(t.clientX - h.x, t.clientY - h.y) > 10) holdEnd(); return; }
+  e.preventDefault(); h.moved = h.moved || Math.hypot(t.clientX - h.x, t.clientY - h.y) > 4; h.x = t.clientX; h.y = t.clientY;
+}, { passive: false });
+$('#main').addEventListener('touchend', e => {
+  const h = HOLD, c = h && h.moved && holdCell(h); holdEnd();
+  if (h && h.moved) e.preventDefault(); // no click: it would open the session
+  if (c) dropWorkout(h.from, c.dataset.drop);
+});
+$('#main').addEventListener('touchcancel', holdEnd);
+$('#main').addEventListener('contextmenu', e => { if (HOLD) e.preventDefault(); });
 
 document.addEventListener('input', e => {
   const t = e.target;
