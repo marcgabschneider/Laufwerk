@@ -265,7 +265,7 @@ function trackSvg(track, ratio, tiles) {
   let img = '';
   for (let x = col(vx); x <= col(vx + VW); x++) for (let y = row(vy); y <= row(vy + VH); y++) if (x >= 0 && y >= 0 && x < n && y < n)
     img += `<image href="/api/karte?z=${z}&amp;x=${x}&amp;y=${y}" x="${((x / n - map.x) / map.k).toFixed(1)}" y="${((y / n - map.y) / map.k).toFixed(1)}" width="${(t + 1).toFixed(1)}" height="${(t + 1).toFixed(1)}" onerror="this.remove()"/>`;
-  return `<figure class="track"><svg viewBox="${vx.toFixed(1)} ${vy.toFixed(1)} ${VW.toFixed(1)} ${VH.toFixed(1)}" role="img" aria-label="Strecke"><radialGradient id="map-fade"><stop offset=".6" stop-opacity="0"/><stop offset="1"/></radialGradient><g class="map">${img}</g><rect class="fade" x="${vx.toFixed(1)}" y="${vy.toFixed(1)}" width="${VW.toFixed(1)}" height="${VH.toFixed(1)}"/><path class="edge" d="${d}"/><path d="${d}"/><circle cx="${P[0][0]}" cy="${P[0][1]}" r="${(VH / 55).toFixed(1)}"/></svg><figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></figcaption></figure>`;
+  return `<figure class="track"><svg viewBox="${vx.toFixed(1)} ${vy.toFixed(1)} ${VW.toFixed(1)} ${VH.toFixed(1)}" role="img" aria-label="Strecke"><g class="map">${img}</g><path class="edge" d="${d}"/><path d="${d}"/><circle cx="${P[0][0]}" cy="${P[0][1]}" r="${(VH / 55).toFixed(1)}"/></svg><figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></figcaption></figure>`;
 }
 /** Today's run instead of today's plan; a ride or other training looks the same and stands below */
 function doneHero(runs, planned) {

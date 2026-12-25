@@ -145,7 +145,7 @@ textarea{min-height:70px;resize:vertical}
 .track svg{display:block;width:100%;height:auto;border-radius:10px}
 .track .map{filter:var(--map);opacity:.42}
 .wk-hero .track .map{filter:var(--map-hero);opacity:.45}
-.track .fade{display:none}.wk-hero .track .fade{display:block;fill:url(#map-fade)}.track stop{stop-color:var(--ink)}
+.wk-hero .track svg{border-radius:0;mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent),linear-gradient(transparent,#000 9%,#000 91%,transparent);mask-composite:intersect}
 .track path{fill:none;stroke:var(--accent);stroke-width:3;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .track .edge{stroke:var(--surface);stroke-width:6;opacity:.7}.wk-hero .track .edge{stroke:var(--ink)}
 .track circle{fill:var(--surface);stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
