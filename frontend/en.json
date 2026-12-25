@@ -379,6 +379,8 @@
  "Lass uns über meinen Lauf vom {0} sprechen{1}: {2} km in {3}{4}{5}.{6}": "Let’s talk about my run on {0}{1}: {2} km in {3}{4}{5}.{6}",
  ", Ø Puls {0}": ", avg HR {0}",
  "(„{0}“)": "(“{0}”)",
+ "Lass uns über mein Training vom {0} sprechen:\\n{1}{2}": "Let’s talk about my training on {0}:\\n{1}{2}",
+ "Gern. Wie hat es sich angefühlt, und was möchtest du dazu wissen?": "Sure. How did it feel, and what would you like to know about it?",
  "Gern. Wie hat er sich angefühlt, und was möchtest du dazu wissen?": "Sure. How did it feel, and what would you like to know about it?",
  "Werte meine Trainingswoche vom {0} bis {1} aus.": "Review my training week from {0} to {1}.",
  "Gern. Bevor ich auf die Zahlen schaue: Wie hat sich die Woche insgesamt angefühlt?": "Sure. Before I look at the numbers: how did the week feel overall?",

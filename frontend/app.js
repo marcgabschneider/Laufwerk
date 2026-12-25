@@ -281,6 +281,14 @@ function doneHero(runs, planned) {
       ${runs.length > 1 ? `<p class="small" style="opacity:.8">Heute ${runs.length} Läufe, zusammen ${fmtNum(runs.reduce((n, x) => n + x.distance, 0) / 1000, 1)} km. Hier steht der längste.</p>` : ''}
       <div class="row"><button class="btn primary" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}">Workout anzeigen</button><button class="btn" data-act="act-coach" data-start="${esc(a.start || '')}" data-date="${a.date}" ${CAP.sample ? '' : 'disabled'}>Mit Coach besprechen</button></div></div>`;
 }
+/** Rides and other training of today: they stand next to the run or the plan, they do not replace it */
+const otherCard = a => `<div class="card row" data-other style="justify-content:space-between"><span><span class="eyebrow">Heute · ${esc(SPORT_DE[a.sport] || a.sport)}</span><br><b>${esc(a.name || SPORT_DE[a.sport] || a.sport)}</b> <span class="small mono">${actValues(a)}</span></span>
+    <span class="row"><button class="btn" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}">Ansehen</button>${talkButton(a)}</span></div>`;
+const talkButton = a => `<button class="btn" data-act="act-coach" data-start="${esc(a.start || '')}" data-date="${a.date}" ${CAP.sample ? '' : 'disabled'}>Mit Coach besprechen</button>`;
+function actValues(a) {
+  const km = a.distance / 1000;
+  return [km ? fmtNum(km, 2) + ' km' : '', E.fmtTime(a.duration), !km || !a.duration ? '' : a.sport === 'run' ? E.fmtPace(a.duration / km) + '/km' : a.sport === 'bike' ? fmtNum(km / a.duration * 3600, 1) + ' km/h' : '', a.hr ? Math.round(a.hr) + ' bpm' : ''].filter(Boolean).join(' · ');
+}
 function doneFor(date) {
   return S.activities.filter(a => a.date === date && a.sport === 'run');
 }
@@ -403,6 +411,7 @@ function viewHeute() {
     ${readinessCard}
     ${hero}
     ${kraftToday ? `<div class="card row" style="justify-content:space-between"><span><span class="eyebrow">Krafttraining heute</span><br><b>${esc(kraftToday.title)}</b> <span class="small mono">${kraftToday.min} min</span></span><button class="btn" data-act="kraft" data-date="${TODAY}">Ansehen</button></div>` : ''}
+    ${S.activities.filter(a => a.date === TODAY && a.sport !== 'run').map(otherCard).join('')}
     ${metrics}
     <div class="grid g2"><div class="grid charts-l">${weekCard}${distCard}</div>${fitChart}</div>
     <div class="grid g2">${perfCard}${zoneCard}</div>`;
@@ -696,6 +705,7 @@ function renderAct() {
     <div class="sheet-top row" style="justify-content:space-between"><span class="eyebrow">${esc(fmtDate(ACT.date || a.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${s.start_time_local ? ' · ' + esc(String(s.start_time_local).slice(11, 16)) + ' Uhr' : ''}</span><button class="btn ghost" data-act="close-act-btn" aria-label="Schließen">✕</button></div>
     <h2>${esc(title)}</h2>
     <div class="metrics">${vals}</div>
+    ${ACT.act ? `<div class="row">${talkButton(a)}</div>` : ''}
     ${body}
   </div></div>`;
 }
@@ -1253,17 +1263,17 @@ function renderCoachSize() {
 }
 
 let coachCtl = null;
-/** Talk about a finished run: the first two messages come from the app, so the coach knows which one (it loads splits with activity_details) */
+/** Talk about the training of a day, with everything done on it: the first two messages come from the app, so the coach knows which one (it loads splits with activity_details) */
 function startActTalk(start, date) {
   const a = S.activities.find(x => start ? x.start === start : x.date === date && x.sport === 'run'); if (!a) return;
   if (S.coachBusy) { openCoach(); toast('Der Coach antwortet gerade noch.'); return; }
-  const p = plannedOn(a.date), km = a.distance / 1000;
-  const content = `Lass uns über meinen Lauf vom ${fmtDate(a.date, { day: '2-digit', month: '2-digit', year: 'numeric' })} sprechen${a.name ? ` („${a.name}“)` : ''}: ${fmtNum(km, 2)} km in ${E.fmtTime(a.duration)}${km ? `, ${E.fmtPace(a.duration / km)}/km` : ''}${a.hr ? `, Ø Puls ${Math.round(a.hr)}` : ''}.${p ? ` Geplant war „${p.day.title}“.` : ''}`;
+  const p = plannedOn(a.date), km = a.distance / 1000, all = S.activities.filter(x => x.date === a.date).sort((x, y) => (x.start || '') < (y.start || '') ? -1 : 1), one = all.length === 1 && a.sport === 'run';
+  const content = !one ? `Lass uns über mein Training vom ${fmtDate(a.date, { day: '2-digit', month: '2-digit', year: 'numeric' })} sprechen:\n${all.map(x => `- ${SPORT_DE[x.sport] || x.sport}${x.name ? ` „${x.name}“` : ''}: ${actValues(x)}`).join('\n')}${p ? `\nGeplant war „${p.day.title}“.` : ''}` : `Lass uns über meinen Lauf vom ${fmtDate(a.date, { day: '2-digit', month: '2-digit', year: 'numeric' })} sprechen${a.name ? ` („${a.name}“)` : ''}: ${fmtNum(km, 2)} km in ${E.fmtTime(a.duration)}${km ? `, ${E.fmtPace(a.duration / km)}/km` : ''}${a.hr ? `, Ø Puls ${Math.round(a.hr)}` : ''}.${p ? ` Geplant war „${p.day.title}“.` : ''}`;
   const old = S.chats.find(c => c.items[0] && c.items[0].content === content);
   openChat(old ? old.id : null);
   if (!old) {
     const c = curChat(), t = Date.now();
-    c.items.push({ role: 'user', content, t }, { role: 'assistant', content: 'Gern. Wie hat er sich angefühlt, und was möchtest du dazu wissen?', t });
+    c.items.push({ role: 'user', content, t }, { role: 'assistant', content: one ? 'Gern. Wie hat er sich angefühlt, und was möchtest du dazu wissen?' : 'Gern. Wie hat es sich angefühlt, und was möchtest du dazu wissen?', t });
     c.updated = t; c.title = chatTitle(c); save('chat');
   }
   coachInput('');
@@ -1343,10 +1353,10 @@ function intervalsTools() {
     { name: 'intervals_send_plan', description: 'Sendet die in Laufwerk geplanten Einheiten der nächsten Tage (aus dem Plan und einzelne) jetzt an Intervals.icu (von dort an die Uhr). Ohne diesen Aufruf passiert das erst beim nächsten Synchronisieren. Entfernt dort auch Laufwerk-Workouts, die in Laufwerk nicht mehr geplant sind.',
       inputSchema: { type: 'object', properties: {} },
       execute: async () => { await planWritten(); const k = await api('/api/quelle/plan', { method: 'POST' }); srv().connections.quelleLastUpload = new Date().toISOString(); return k; } },
-    { name: 'activity_details', description: 'Details der Läufe an einem Datum (YYYY-MM-DD) aus Intervals.icu: hinterlegtes Workout (workout), Runden mit Pace und Puls (laps), Kilometer-Splits. Mit target sind die laps die wirklich gelaufenen Blöcke des Workouts, fastStepsRun von fastStepsPlanned sagt, wie viele geschafft sind: Danach beurteilst du die Einheit. Ohne target sind es Runden der Uhr, die spätestens nach 1 km enden: Gleich schnelle direkt hintereinander gehören zu einem Block, Reste von wenigen Sekunden zählen nicht.',
+    { name: 'activity_details', description: 'Details aller Aktivitäten (auch Rad und andere) an einem Datum (YYYY-MM-DD) aus Intervals.icu: hinterlegtes Workout (workout), Runden mit Pace und Puls (laps), Kilometer-Splits. Mit target sind die laps die wirklich gelaufenen Blöcke des Workouts, fastStepsRun von fastStepsPlanned sagt, wie viele geschafft sind: Danach beurteilst du die Einheit. Ohne target sind es Runden der Uhr, die spätestens nach 1 km enden: Gleich schnelle direkt hintereinander gehören zu einem Block, Reste von wenigen Sekunden zählen nicht.',
       inputSchema: { type: 'object', properties: { date: { type: 'string' } }, required: ['date'] },
       execute: async i => {
-        const acts = S.activities.filter(a => a.date === String(i.date) && a.start).slice(0, 3);
+        const acts = S.activities.filter(a => a.date === String(i.date) && a.start).slice(0, 8);
         if (!acts.length) return { error: 'Keine Aktivität an diesem Tag' };
         return Promise.all(acts.map(a => api('/api/quelle/aktivitaet?start=' + encodeURIComponent(a.start))
           .then(d => ({ name: a.name, sport: a.sport, summary: d.summary, workout: d.workout, laps: d.laps, splits: d.splits }), e => ({ name: a.name, error: e.message }))));
@@ -1898,7 +1908,7 @@ document.addEventListener('click', e => {
     case 'del-day-yes': try { removeWorkout(SHEET.date); SHEET = null; renderSheet(); save('plan'); render(); toast('Einheit entfernt'); } catch (err) { toast(err.message); } break;
     case 'coach-send': { const i = $('#c-input'); const v = i.value; i.value = ''; coachSend(v); break; }
     case 'week-review': startWeekReview(); break;
-    case 'act-coach': startActTalk(el.dataset.start, el.dataset.date); break;
+    case 'act-coach': ACT = null; renderAct(); startActTalk(el.dataset.start, el.dataset.date); break;
     case 'coach-workout': openChat(null); coachInput('Leg mir eine einzelne Einheit an: '); break;
     case 'day-coach': {
       const { day } = plannedOn(SHEET.date);
