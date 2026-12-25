@@ -935,7 +935,7 @@ const planMinKm = () => S.plan.minKm || (E.trainingBase(S.activities, TODAY) || 
 function changeVolume({ percent, from, to }) {
   const p = Number(percent); if (!p || Math.abs(p) > 100) throw new Error('percent zwischen -100 und 100 angeben, zum Beispiel 10');
   const { weeks, free } = planRange(from, to), kmOf = kmWith(rpPace()), minKm = planMinKm();
-  const out = weeks.filter(w => !w.days.some(d => d.date === S.plan.goal.raceDate)).map(w => { // smaller races before the goal do not matter
+  const out = weeks.filter(w => E.isoDate(E.addDays(w.start, 6)) < S.plan.goal.raceDate).map(w => { // the race week stays, even if the AI forgot the race; smaller races before do not matter
     const open = w.days.filter(d => free(d.date)), before = w.estKm, was = open.reduce((s, d) => s + kmOf(d.dsl), 0), want = was * (1 + p / 100);
     if (!was) return null;
     const got = E.fitWeek(open, want, kmOf, minKm);
