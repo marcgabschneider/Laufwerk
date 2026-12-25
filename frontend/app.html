@@ -49,7 +49,14 @@ a{color:var(--s1)}
 .brand{display:flex;align-items:baseline;gap:10px}
 .top .brand{appearance:none;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}.top .brand:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
 .lauf{position:fixed;inset:0;z-index:60;overflow:hidden;display:grid;place-content:center;background:color-mix(in srgb,var(--ground) 55%,transparent);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);animation:auf .25s;transition:opacity .45s}
-.lauf.weg{opacity:0;pointer-events:none}
+.lauf.weg{opacity:0;pointer-events:none}.lauf,.top .brand{touch-action:manipulation}
+.spiel{position:fixed;inset:0;z-index:80;background:#86B074;touch-action:none;user-select:none;-webkit-user-select:none;outline:0}.spiel canvas{position:absolute;inset:0;width:100%;height:100%}
+.sp-top{position:absolute;left:0;right:0;top:env(safe-area-inset-top,0px);padding:14px 16px;display:flex;align-items:center;gap:16px;color:#15201C;font:700 1.9rem/1 var(--display)}.sp-top>span{display:flex;align-items:center;gap:6px;font-size:1.3rem;margin-right:auto}.sp-top>b,.sp-top>span{background:#fff;border-radius:8px;padding:7px 12px}
+.sp-pow{position:absolute;left:16px;top:calc(68px + env(safe-area-inset-top,0px));display:grid;gap:8px;width:190px}.sp-pow>div{background:#15201C;color:#fff;border-radius:8px;padding:6px 10px 8px;font-size:.92rem}.sp-pow i{display:block;height:5px;margin-top:5px;border-radius:3px;background:#5FD3A8}.sp-pow .evo i{background:#FF7A45}.sp-pow .stumble{background:#A3211A}.sp-pow .stumble i{background:#fff}
+.sp-top i{width:16px;height:16px;border-radius:50%;background:#FFD452;border:3px solid #D99512}.sp-top .btn.ghost{background:#fff;color:#15201C}
+.sp-tip{position:absolute;left:16px;right:16px;bottom:calc(24px + env(safe-area-inset-bottom,0px));margin:auto;width:fit-content;padding:8px 14px;border-radius:10px;background:#15201C;color:#fff;text-align:center}
+.sp-box{position:absolute;inset:0;margin:auto;width:min(320px,calc(100% - 40px));height:fit-content;max-height:calc(100% - 140px);overflow:auto;touch-action:pan-y;padding:22px;border-radius:14px;background:var(--surface);color:var(--ink);display:grid;gap:14px}
+.sp-box p{margin:6px 0 0}.sp-box p b{font-size:1.8rem}
 @keyframes auf{from{opacity:0}}
 .brand b{font-family:var(--display);font-weight:700;font-size:1.6rem;letter-spacing:.01em}
 .brand .lane{display:inline-block;width:22px;height:14px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--accent) 0 5px,transparent 5px 8px)}
@@ -433,4 +440,5 @@ label.f{grid-template-columns:minmax(0,1fr)}
 <div class="toast" id="toast" hidden></div>
 
 <script>/*ENGINE*/</script>
+<script>/*SPIEL*/</script>
 <script>/*APP*/</script>

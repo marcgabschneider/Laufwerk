@@ -28,6 +28,8 @@ Deine Daten liegen nur auf deinem Rechner. Für Coach und Plan gehen Zusammenfas
 - Eine Schwellenpace für alles, der Coach kann sie ändern
 - Blasse Karte hinter deiner Strecke, Werte in den Kurven ablesen
 - Laufwerk auf Deutsch und Englisch, nach der Sprache deines Systems oder unter *Einstellungen → Sprache*
+- Ändert sich der Plan, steht kein Tag mehr doppelt in Intervals.icu, auch wenn du Laufwerk auf mehreren Geräten nutzt
+- Ein kleines Laufspiel: dreimal schnell auf das Logo oben links klicken
 - Updates in der App: *Einstellungen → Version*
 
 Wer Laufwerk schon hatte, bevor es unter *Einstellungen* den Abschnitt *Version* gab, installiert ein letztes Mal von Hand darüber. Ab dann geht es mit einem Klick. Die Daten bleiben erhalten.

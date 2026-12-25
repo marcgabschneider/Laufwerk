@@ -13,7 +13,7 @@ const req = (l?: string) => new Request('http://127.0.0.1/', { headers: l ? { 'a
 
 test('every German text of the app has an English version', () => {
   const dict = JSON.parse(read('frontend/en.json')), t = translator(dict);
-  for (const f of ['frontend/app.js', 'engine/runengine.js', 'web/lib/claude-shim.js']) t.script(read(f));
+  for (const f of ['frontend/app.js', 'frontend/spiel.js', 'engine/runengine.js', 'web/lib/claude-shim.js']) t.script(read(f));
   t.text(read('frontend/app.html'));
   assert.deepEqual([...t.missing], [], 'add them to frontend/en.json');
   assert.deepEqual(Object.keys(dict).filter(k => !t.used.has(k)), [], 'no longer in the app');

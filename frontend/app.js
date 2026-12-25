@@ -1596,12 +1596,27 @@ function startDone() {
   setTimeout(() => { S.tab = 'heute'; closeStart(true); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 1200 : 3500);
 }
 /** Shows the normal interface; until then it is covered and not reachable by keyboard */
+/** Three quick clicks on the logo open the game. The second and third land on the runner of the first */
+const TAPS = { n: 0, t: 0 };
+function thirdTap() {
+  const t = performance.now(); TAPS.n = t - TAPS.t < 600 ? TAPS.n + 1 : 1; TAPS.t = t; if (TAPS.n < 3) return false;
+  TAPS.n = 0; openGame(); return true;
+}
+/** The record is kept with the profile: the desktop app has another address after every start, and with it an empty localStorage */
+function openGame() {
+  if (START || $('.spiel')) return; if ($('#lauf')) $('#lauf').remove();
+  const rest = $$('.top,.shell,#coach-fab'), best = () => S.profile.game || 0; rest.forEach(x => { x.inert = true; });
+  localStorage.setItem('lw-spiel', best());
+  window.LaufSpiel.open(() => { rest.forEach(x => { x.inert = false; }); $('.top .brand').focus({ preventScroll: true }); },
+    async n => { if (n > best()) { S.profile.game = n; save('profile'); } return ''; },
+    () => best() ? [{ uid: 'du', points: best(), name: 'Du' }] : []);
+}
 /** Click on the logo: the runner once more, in front of the open page */
 function playRun() {
-  if ($('#lauf')) return;
+  if (thirdTap() || $('#lauf')) return;
   const el = document.createElement('div'); el.id = 'lauf'; el.className = 'lauf'; el.innerHTML = runAnim();
   const end = () => { document.removeEventListener('keydown', esc); el.classList.add('weg'); setTimeout(() => el.remove(), 450); }, esc = e => { if (e.key === 'Escape') { e.stopPropagation(); end(); } };
-  el.onclick = end; document.addEventListener('keydown', esc, true); document.body.append(el);
+  el.onclick = () => { if (!thirdTap() && TAPS.n === 1) end(); }; document.addEventListener('keydown', esc, true); document.body.append(el);
   setTimeout(end, matchMedia('(prefers-reduced-motion: reduce)').matches ? 1200 : 3300);
 }
 function closeStart(fade) {
@@ -1716,8 +1731,8 @@ if (matchMedia('(pointer:coarse)').matches) {
   history.scrollRestoration = 'manual'; // closing a window must not move the page
   document.addEventListener('click', () => { if (S.booted && !START && history.state !== 'lw') history.pushState('lw', ''); }, true);
   window.addEventListener('popstate', () => {
-    const top = $('.sheet-bg') || COACH !== 'klein' && narrow.matches;
-    if (top) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const top = $('.spiel') || $('.sheet-bg') || COACH !== 'klein' && narrow.matches;
+    if (top) ($('.spiel') || document).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     else if (S.tab !== 'heute') { S.tab = 'heute'; render(); window.scrollTo(0, 0); }
   });
 }
