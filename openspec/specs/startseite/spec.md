@@ -22,7 +22,7 @@ Gibt es heute einen Lauf, MUST die Startseite statt der geplanten Einheit dessen
 - **THEN** zeigt die Startseite den längsten und nennt Anzahl und Gesamtstrecke
 
 ### Requirement: Andere Aktivitäten
-Radfahrten, Schwimmen und anderes Training von heute MUST die Startseite zusätzlich zeigen, jede Aktivität mit Sportart, Name, Strecke, Zeit und Puls, soweit vorhanden. Sie MUST NOT den geplanten oder erledigten Lauf ersetzen.
+Radfahrten, Schwimmen und anderes Training von heute MUST die Startseite zusätzlich zeigen, jede Aktivität so wie den Lauf: Sportart, Name, Strecke, Zeit, Ø Tempo in km/h, Ø Puls, Ø Kadenz, Ø Leistung und Anstieg, soweit vorhanden, und mit GPS-Daten die Strecke. Sie MUST NOT den geplanten oder erledigten Lauf ersetzen.
 
 #### Scenario: Radfahrt vor dem Lauf
 - **WHEN** heute eine Radfahrt übernommen wurde und der geplante Lauf noch aussteht

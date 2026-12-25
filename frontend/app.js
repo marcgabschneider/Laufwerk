@@ -265,25 +265,22 @@ function trackSvg(track, ratio, tiles) {
   let img = '';
   for (let x = col(vx); x <= col(vx + VW); x++) for (let y = row(vy); y <= row(vy + VH); y++) if (x >= 0 && y >= 0 && x < n && y < n)
     img += `<image href="/api/karte?z=${z}&amp;x=${x}&amp;y=${y}" x="${((x / n - map.x) / map.k).toFixed(1)}" y="${((y / n - map.y) / map.k).toFixed(1)}" width="${(t + 1).toFixed(1)}" height="${(t + 1).toFixed(1)}" onerror="this.remove()"/>`;
-  return `<figure class="track"><svg viewBox="${vx.toFixed(1)} ${vy.toFixed(1)} ${VW.toFixed(1)} ${VH.toFixed(1)}" role="img" aria-label="Gelaufene Strecke"><radialGradient id="map-fade"><stop offset=".6" stop-opacity="0"/><stop offset="1"/></radialGradient><g class="map">${img}</g><rect class="fade" x="${vx.toFixed(1)}" y="${vy.toFixed(1)}" width="${VW.toFixed(1)}" height="${VH.toFixed(1)}"/><path class="edge" d="${d}"/><path d="${d}"/><circle cx="${P[0][0]}" cy="${P[0][1]}" r="${(VH / 55).toFixed(1)}"/></svg><figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></figcaption></figure>`;
+  return `<figure class="track"><svg viewBox="${vx.toFixed(1)} ${vy.toFixed(1)} ${VW.toFixed(1)} ${VH.toFixed(1)}" role="img" aria-label="Strecke"><radialGradient id="map-fade"><stop offset=".6" stop-opacity="0"/><stop offset="1"/></radialGradient><g class="map">${img}</g><rect class="fade" x="${vx.toFixed(1)}" y="${vy.toFixed(1)}" width="${VW.toFixed(1)}" height="${VH.toFixed(1)}"/><path class="edge" d="${d}"/><path d="${d}"/><circle cx="${P[0][0]}" cy="${P[0][1]}" r="${(VH / 55).toFixed(1)}"/></svg><figcaption><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></figcaption></figure>`;
 }
-/** Today's run instead of today's plan */
+/** Today's run instead of today's plan; a ride or other training looks the same and stands below */
 function doneHero(runs, planned) {
   const a = runs.reduce((x, y) => y.distance > x.distance ? y : x), d = hasDetails(a) ? details(a.start) : null, s = (d && d.data && d.data.summary) || {};
   if (d && !d.data && !d.shown) { d.shown = true; d.load.then(() => { if (S.tab === 'heute' && !typing()) render(); }, () => {}); }
   const kv = (k, v, u = '') => v ? `<div><span class="eyebrow">${k}</span><span class="v num">${v}${u ? `<small>${u}</small>` : ''}</span></div>` : '';
-  const title = planned ? planned.day.title : a.name || 'Lauf', track = d && d.data ? trackSvg(d.data.track, 1.3, 2) : '';
+  const run = a.sport === 'run', speed = a.distance && a.duration ? a.distance / a.duration : 0, title = planned ? planned.day.title : a.name || SPORT_DE[a.sport] || a.sport, track = d && d.data ? trackSvg(d.data.track, 1.3, 2) : '';
   return `<div class="wk-hero done ${track ? 'with-track' : ''}">
-      <div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }))}</div>
+      <div class="eyebrow">Heute · ${esc(fmtDate(TODAY, { weekday: 'long', day: 'numeric', month: 'long' }) + (run ? '' : ' · ' + (SPORT_DE[a.sport] || a.sport)))}</div>
       <div class="row"><h2>${esc(title)}</h2><span class="pill good">erledigt</span></div>
-      <div class="done-stats">${kv('Distanz', a.distance ? fmtNum(a.distance / 1000, 2) : '', 'km')}${kv('Zeit', a.duration ? E.fmtTime(a.duration) : '')}${kv('Ø Pace', a.distance && a.duration ? E.fmtPace(a.duration / (a.distance / 1000)) : '', '/km')}${kv('Ø Puls', a.hr ? Math.round(a.hr) : '', 'bpm')}${kv('Ø Kadenz', s.avg_cadence ? Math.round(s.avg_cadence) : '', 'spm')}${kv('Anstieg', s.total_ascent_m ? Math.round(s.total_ascent_m) : '', 'm')}</div>
+      <div class="done-stats">${kv('Distanz', a.distance ? fmtNum(a.distance / 1000, 2) : '', 'km')}${kv('Zeit', a.duration ? E.fmtTime(a.duration) : '')}${run ? kv('Ø Pace', speed ? E.fmtPace(1000 / speed) : '', '/km') : kv('Ø Tempo', speed ? fmtNum(speed * 3.6, 1) : '', 'km/h')}${kv('Ø Puls', a.hr ? Math.round(a.hr) : '', 'bpm')}${kv('Ø Kadenz', s.avg_cadence ? Math.round(s.avg_cadence) : '', run ? 'spm' : 'rpm')}${kv('Ø Leistung', !run && s.avg_power_w ? Math.round(s.avg_power_w) : '', 'W')}${kv('Anstieg', s.total_ascent_m ? Math.round(s.total_ascent_m) : '', 'm')}</div>
       ${track}
       ${runs.length > 1 ? `<p class="small" style="opacity:.8">Heute ${runs.length} Läufe, zusammen ${fmtNum(runs.reduce((n, x) => n + x.distance, 0) / 1000, 1)} km. Hier steht der längste.</p>` : ''}
       <div class="row"><button class="btn primary" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}">Workout anzeigen</button><button class="btn" data-act="act-coach" data-start="${esc(a.start || '')}" data-date="${a.date}" ${CAP.sample ? '' : 'disabled'}>Mit Coach besprechen</button></div></div>`;
 }
-/** Rides and other training of today: they stand next to the run or the plan, they do not replace it */
-const otherCard = a => `<div class="card row" data-other style="justify-content:space-between"><span><span class="eyebrow">Heute · ${esc(SPORT_DE[a.sport] || a.sport)}</span><br><b>${esc(a.name || SPORT_DE[a.sport] || a.sport)}</b> <span class="small mono">${actValues(a)}</span></span>
-    <span class="row"><button class="btn" data-act="open-act" data-start="${esc(a.start || '')}" data-date="${a.date}">Ansehen</button>${talkButton(a)}</span></div>`;
 const talkButton = a => `<button class="btn" data-act="act-coach" data-start="${esc(a.start || '')}" data-date="${a.date}" ${CAP.sample ? '' : 'disabled'}>Mit Coach besprechen</button>`;
 function actValues(a) {
   const km = a.distance / 1000;
@@ -411,7 +408,7 @@ function viewHeute() {
     ${readinessCard}
     ${hero}
     ${kraftToday ? `<div class="card row" style="justify-content:space-between"><span><span class="eyebrow">Krafttraining heute</span><br><b>${esc(kraftToday.title)}</b> <span class="small mono">${kraftToday.min} min</span></span><button class="btn" data-act="kraft" data-date="${TODAY}">Ansehen</button></div>` : ''}
-    ${S.activities.filter(a => a.date === TODAY && a.sport !== 'run').map(otherCard).join('')}
+    ${S.activities.filter(a => a.date === TODAY && a.sport !== 'run').map(a => doneHero([a])).join('')}
     ${metrics}
     <div class="grid g2"><div class="grid charts-l">${weekCard}${distCard}</div>${fitChart}</div>
     <div class="grid g2">${perfCard}${zoneCard}</div>`;
